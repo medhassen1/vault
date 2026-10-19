@@ -8,11 +8,15 @@
 
 #![forbid(unsafe_code)]
 
+pub mod commit;
 pub mod compress;
 pub mod error;
 pub mod hex;
 pub mod id;
+pub mod object;
 pub mod sha256;
+pub mod store;
+pub mod tree;
 
 pub use error::{Error, Result};
 pub use id::Id;
