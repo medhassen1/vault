@@ -1,0 +1,18 @@
+//! Vault: a Git-like version control system.
+//!
+//! Modules are layered bottom-up: `hex`, `sha256` and `compress` know nothing
+//! about repositories; `object`, `store`, `tree` and `commit` define and
+//! persist the data model; `index`, `refs` and `repo` build the working
+//! state; `ops` implements the user-facing operations and `cli` parses
+//! command lines.
+
+#![forbid(unsafe_code)]
+
+pub mod compress;
+pub mod error;
+pub mod hex;
+pub mod id;
+pub mod sha256;
+
+pub use error::{Error, Result};
+pub use id::Id;
