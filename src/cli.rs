@@ -276,8 +276,14 @@ fn cmd_branch(rest: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
     }
     match p.positional.as_slice() {
         [] => Ok(branches::list_branches(&repo, out)?),
-        [name] => Ok(drop(branches::create_branch(&repo, name, "HEAD")?)),
-        [name, start] => Ok(drop(branches::create_branch(&repo, name, start)?)),
+        [name] => {
+            branches::create_branch(&repo, name, "HEAD")?;
+            Ok(())
+        },
+        [name, start] => {
+            branches::create_branch(&repo, name, start)?;
+            Ok(())
+        },
         _ => Err(usage("branch takes at most a name and a start point")),
     }
 }
@@ -292,8 +298,14 @@ fn cmd_tag(rest: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
     }
     match p.positional.as_slice() {
         [] => Ok(branches::list_tags(&repo, out)?),
-        [name] => Ok(drop(branches::create_tag(&repo, name, "HEAD")?)),
-        [name, rev] => Ok(drop(branches::create_tag(&repo, name, rev)?)),
+        [name] => {
+            branches::create_tag(&repo, name, "HEAD")?;
+            Ok(())
+        },
+        [name, rev] => {
+            branches::create_tag(&repo, name, rev)?;
+            Ok(())
+        },
         _ => Err(usage("tag takes at most a name and a revision")),
     }
 }
