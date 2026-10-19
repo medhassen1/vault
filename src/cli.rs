@@ -13,7 +13,7 @@ use crate::repo::Repo;
 use crate::stage::{self, CommitOptions};
 use crate::status;
 use crate::switch::{self, ResetMode};
-use crate::tree::{self, FileMap};
+use crate::tree;
 use crate::worktree;
 
 pub const USAGE: &str = "usage: vault <command> [options]
@@ -315,9 +315,4 @@ fn cmd_config(rest: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
         [key, value] => Ok(repo.config_set(key, value)?),
         _ => Err(usage("config takes `--list`, `<key>` or `<key> <value>`")),
     }
-}
-
-#[allow(dead_code)]
-fn files_of(map: &FileMap) -> usize {
-    map.len()
 }
