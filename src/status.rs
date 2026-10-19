@@ -144,7 +144,7 @@ mod tests {
     }
 
     fn do_commit(r: &Repo) {
-        let opts = CommitOptions { message: "c".into(), all: false, allow_empty: false };
+        let opts = CommitOptions { message: "c".into(), all: false, allow_empty: false, time: None };
         stage::commit(r, &opts, &mut Vec::new()).unwrap();
     }
 

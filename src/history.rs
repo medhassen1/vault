@@ -156,11 +156,8 @@ mod tests {
     fn commit_file(r: &Repo, name: &str, content: &str, msg: &str, time: i64) -> Id {
         put(r, name, content);
         stage::add(r, &r.root, &[name.to_string()]).unwrap();
-        std::env::set_var("VAULT_DATE", time.to_string());
-        let opts = CommitOptions { message: msg.into(), all: false, allow_empty: false };
-        let id = stage::commit(r, &opts, &mut Vec::new()).unwrap();
-        std::env::remove_var("VAULT_DATE");
-        id
+        let opts = CommitOptions { message: msg.into(), all: false, allow_empty: false, time: Some(time) };
+        stage::commit(r, &opts, &mut Vec::new()).unwrap()
     }
 
     #[test]

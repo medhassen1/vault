@@ -86,6 +86,8 @@ pub struct CommitOptions {
     pub message: String,
     pub all: bool,
     pub allow_empty: bool,
+    /// Override the commit time (unix seconds); defaults to the clock.
+    pub time: Option<i64>,
 }
 
 pub fn commit(repo: &Repo, opts: &CommitOptions, out: &mut dyn Write) -> Result<Id> {
@@ -113,7 +115,7 @@ pub fn commit(repo: &Repo, opts: &CommitOptions, out: &mut dyn Write) -> Result<
         tree: tree_id,
         parents: parent.into_iter().collect(),
         author,
-        time: repo.now(),
+        time: opts.time.unwrap_or_else(|| repo.now()),
         message: format!("{message}\n"),
     };
     let id = commit.write(&repo.store)?;
@@ -140,7 +142,7 @@ mod tests {
     }
 
     fn commit_all(r: &Repo, msg: &str) -> Id {
-        let opts = CommitOptions { message: msg.into(), all: false, allow_empty: false };
+        let opts = CommitOptions { message: msg.into(), all: false, allow_empty: false, time: None };
         let mut sink = Vec::new();
         commit(r, &opts, &mut sink).unwrap()
     }
@@ -180,7 +182,7 @@ mod tests {
         let r = repo("stage-commit");
         put(&r, "f.txt", "one");
         add(&r, &r.root, &args(&["f.txt"])).unwrap();
-        let out = capture(|o| commit(&r, &CommitOptions { message: "first".into(), all: false, allow_empty: false }, o).map(|_| ()));
+        let out = capture(|o| commit(&r, &CommitOptions { message: "first".into(), all: false, allow_empty: false, time: None }, o).map(|_| ()));
         assert!(out.starts_with("[main (root-commit) "), "{out}");
         let c1 = r.head_commit().unwrap().unwrap();
         assert!(r.read_commit(&c1).unwrap().parents.is_empty());
@@ -195,14 +197,14 @@ mod tests {
     fn refuses_empty_commits_and_empty_messages() {
         let r = repo("stage-empty");
         let mut sink = Vec::new();
-        let opts = |m: &str| CommitOptions { message: m.into(), all: false, allow_empty: false };
+        let opts = |m: &str| CommitOptions { message: m.into(), all: false, allow_empty: false, time: None };
         assert!(commit(&r, &opts("nothing staged"), &mut sink).is_err());
         put(&r, "f", "x");
         add(&r, &r.root, &args(&["f"])).unwrap();
         assert!(commit(&r, &opts("   \n"), &mut sink).is_err());
         commit_all(&r, "ok");
         assert!(commit(&r, &opts("again"), &mut sink).is_err());
-        let allow = CommitOptions { message: "empty on purpose".into(), all: false, allow_empty: true };
+        let allow = CommitOptions { message: "empty on purpose".into(), all: false, allow_empty: true, time: None };
         assert!(commit(&r, &allow, &mut sink).is_ok());
     }
 
@@ -215,7 +217,7 @@ mod tests {
         put(&r, "f", "x");
         add(&r, &r.root, &args(&["f"])).unwrap();
         let mut sink = Vec::new();
-        let opts = CommitOptions { message: "m".into(), all: false, allow_empty: false };
+        let opts = CommitOptions { message: "m".into(), all: false, allow_empty: false, time: None };
         let err = commit(&r, &opts, &mut sink).unwrap_err().to_string();
         assert!(err.contains("author identity unknown"), "{err}");
     }
@@ -231,7 +233,7 @@ mod tests {
         std::fs::remove_file(r.root.join("other.txt")).unwrap();
         put(&r, "untracked.txt", "u");
         let mut sink = Vec::new();
-        let opts = CommitOptions { message: "auto".into(), all: true, allow_empty: false };
+        let opts = CommitOptions { message: "auto".into(), all: true, allow_empty: false, time: None };
         commit(&r, &opts, &mut sink).unwrap();
         let st = status::compute(&r).unwrap();
         assert!(st.staged.is_empty() && st.unstaged.is_empty());
