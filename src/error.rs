@@ -1,0 +1,69 @@
+//! Error type shared across the crate.
+
+use std::fmt;
+use std::io;
+
+#[derive(Debug)]
+pub enum Error {
+    Io(io::Error),
+    /// Stored data failed a structural or hash check.
+    Corrupt(String),
+    /// The caller asked for something that cannot be done.
+    Invalid(String),
+    /// A named thing (revision, branch, path) does not exist.
+    NotFound(String),
+}
+
+pub type Result<T> = std::result::Result<T, Error>;
+
+impl Error {
+    pub fn corrupt(msg: impl Into<String>) -> Self {
+        Error::Corrupt(msg.into())
+    }
+    pub fn invalid(msg: impl Into<String>) -> Self {
+        Error::Invalid(msg.into())
+    }
+    pub fn not_found(msg: impl Into<String>) -> Self {
+        Error::NotFound(msg.into())
+    }
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Error::Io(e) => write!(f, "io error: {e}"),
+            Error::Corrupt(m) => write!(f, "corrupt repository: {m}"),
+            Error::Invalid(m) => write!(f, "{m}"),
+            Error::NotFound(m) => write!(f, "not found: {m}"),
+        }
+    }
+}
+
+impl std::error::Error for Error {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Error::Io(e) => Some(e),
+            _ => None,
+        }
+    }
+}
+
+impl From<io::Error> for Error {
+    fn from(e: io::Error) -> Self {
+        Error::Io(e)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn messages_are_readable() {
+        assert_eq!(Error::invalid("bad name").to_string(), "bad name");
+        assert_eq!(Error::not_found("main").to_string(), "not found: main");
+        assert!(Error::corrupt("x").to_string().starts_with("corrupt repository"));
+        let io = Error::from(io::Error::other("disk"));
+        assert_eq!(io.to_string(), "io error: disk");
+    }
+}
