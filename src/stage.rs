@@ -128,3 +128,116 @@ pub fn commit(repo: &Repo, opts: &CommitOptions, out: &mut dyn Write) -> Result<
     writeln!(out, " {changes} file{} changed", if changes == 1 { "" } else { "s" })?;
     Ok(id)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::status::{self, Change};
+    use crate::testutil::{capture, put, repo};
+
+    fn args(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+
+    fn commit_all(r: &Repo, msg: &str) -> Id {
+        let opts = CommitOptions { message: msg.into(), all: false, allow_empty: false };
+        let mut sink = Vec::new();
+        commit(r, &opts, &mut sink).unwrap()
+    }
+
+    #[test]
+    fn add_directory_and_single_file() {
+        let r = repo("stage-add");
+        put(&r, "a.txt", "a");
+        put(&r, "src/b.txt", "b");
+        put(&r, "src/c.txt", "c");
+        assert_eq!(add(&r, &r.root, &args(&["a.txt"])).unwrap(), 1);
+        assert_eq!(add(&r, &r.root, &args(&["src"])).unwrap(), 2);
+        let idx = r.load_index().unwrap();
+        assert_eq!(idx.files.keys().collect::<Vec<_>>(), ["a.txt", "src/b.txt", "src/c.txt"]);
+        assert!(add(&r, &r.root, &args(&["missing"])).is_err());
+        assert!(add(&r, &r.root, &[]).is_err());
+    }
+
+    #[test]
+    fn add_dot_honours_ignore_and_removes_deleted() {
+        let r = repo("stage-ignore");
+        put(&r, ".vaultignore", "*.tmp\n");
+        put(&r, "keep.txt", "k");
+        put(&r, "scratch.tmp", "t");
+        put(&r, "gone.txt", "g");
+        add(&r, &r.root, &args(&["."])).unwrap();
+        let keys: Vec<String> = r.load_index().unwrap().files.keys().cloned().collect();
+        assert_eq!(keys, [".vaultignore", "gone.txt", "keep.txt"]);
+        std::fs::remove_file(r.root.join("gone.txt")).unwrap();
+        add(&r, &r.root, &args(&["."])).unwrap();
+        assert!(r.load_index().unwrap().get("gone.txt").is_none());
+        assert!(add(&r, &r.root, &args(&["scratch.tmp"])).is_err());
+    }
+
+    #[test]
+    fn first_commit_and_second_commit() {
+        let r = repo("stage-commit");
+        put(&r, "f.txt", "one");
+        add(&r, &r.root, &args(&["f.txt"])).unwrap();
+        let out = capture(|o| commit(&r, &CommitOptions { message: "first".into(), all: false, allow_empty: false }, o).map(|_| ()));
+        assert!(out.starts_with("[main (root-commit) "), "{out}");
+        let c1 = r.head_commit().unwrap().unwrap();
+        assert!(r.read_commit(&c1).unwrap().parents.is_empty());
+        put(&r, "f.txt", "two");
+        add(&r, &r.root, &args(&["f.txt"])).unwrap();
+        let c2 = commit_all(&r, "second");
+        assert_eq!(r.read_commit(&c2).unwrap().parents, vec![c1]);
+        assert_eq!(r.read_commit(&c2).unwrap().message, "second\n");
+    }
+
+    #[test]
+    fn refuses_empty_commits_and_empty_messages() {
+        let r = repo("stage-empty");
+        let mut sink = Vec::new();
+        let opts = |m: &str| CommitOptions { message: m.into(), all: false, allow_empty: false };
+        assert!(commit(&r, &opts("nothing staged"), &mut sink).is_err());
+        put(&r, "f", "x");
+        add(&r, &r.root, &args(&["f"])).unwrap();
+        assert!(commit(&r, &opts("   \n"), &mut sink).is_err());
+        commit_all(&r, "ok");
+        assert!(commit(&r, &opts("again"), &mut sink).is_err());
+        let allow = CommitOptions { message: "empty on purpose".into(), all: false, allow_empty: true };
+        assert!(commit(&r, &allow, &mut sink).is_ok());
+    }
+
+    #[test]
+    fn commit_needs_identity() {
+        let r = crate::repo::Repo::init(&crate::store::temp_dir("stage-noid")).unwrap();
+        if std::env::var("VAULT_AUTHOR_NAME").is_ok() {
+            return;
+        }
+        put(&r, "f", "x");
+        add(&r, &r.root, &args(&["f"])).unwrap();
+        let mut sink = Vec::new();
+        let opts = CommitOptions { message: "m".into(), all: false, allow_empty: false };
+        let err = commit(&r, &opts, &mut sink).unwrap_err().to_string();
+        assert!(err.contains("author identity unknown"), "{err}");
+    }
+
+    #[test]
+    fn commit_all_stages_tracked_changes_only() {
+        let r = repo("stage-all");
+        put(&r, "tracked.txt", "v1");
+        put(&r, "other.txt", "o");
+        add(&r, &r.root, &args(&["tracked.txt", "other.txt"])).unwrap();
+        commit_all(&r, "init");
+        put(&r, "tracked.txt", "v2");
+        std::fs::remove_file(r.root.join("other.txt")).unwrap();
+        put(&r, "untracked.txt", "u");
+        let mut sink = Vec::new();
+        let opts = CommitOptions { message: "auto".into(), all: true, allow_empty: false };
+        commit(&r, &opts, &mut sink).unwrap();
+        let st = status::compute(&r).unwrap();
+        assert!(st.staged.is_empty() && st.unstaged.is_empty());
+        assert_eq!(st.untracked, ["untracked.txt"]);
+        let head = status::head_files(&r).unwrap();
+        assert!(head.contains_key("tracked.txt") && !head.contains_key("other.txt"));
+        let _ = Change::Added;
+    }
+}
