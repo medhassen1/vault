@@ -132,3 +132,91 @@ pub fn print(repo: &Repo, out: &mut dyn Write) -> Result<()> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::stage::{self, CommitOptions};
+    use crate::testutil::{capture, put, repo};
+
+    fn args(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+
+    fn do_commit(r: &Repo) {
+        let opts = CommitOptions { message: "c".into(), all: false, allow_empty: false };
+        stage::commit(r, &opts, &mut Vec::new()).unwrap();
+    }
+
+    #[test]
+    fn fresh_repo_is_clean_and_unborn() {
+        let r = repo("status-fresh");
+        let out = capture(|o| print(&r, o));
+        assert!(out.contains("On branch main") && out.contains("No commits yet"), "{out}");
+        assert!(out.contains("nothing to commit, working tree clean"));
+    }
+
+    #[test]
+    fn classifies_staged_unstaged_and_untracked() {
+        let r = repo("status-classes");
+        put(&r, "a.txt", "a");
+        put(&r, "b.txt", "b");
+        stage::add(&r, &r.root, &args(&["."])).unwrap();
+        do_commit(&r);
+        put(&r, "a.txt", "a2");
+        stage::add(&r, &r.root, &args(&["a.txt"])).unwrap();
+        put(&r, "b.txt", "b2");
+        put(&r, "c.txt", "c");
+        std::fs::remove_file(r.root.join("a.txt")).unwrap();
+        let st = compute(&r).unwrap();
+        assert_eq!(st.staged, [(Change::Modified, "a.txt".to_string())]);
+        assert_eq!(
+            st.unstaged,
+            [(Change::Deleted, "a.txt".to_string()), (Change::Modified, "b.txt".to_string())]
+        );
+        assert_eq!(st.untracked, ["c.txt"]);
+        let out = capture(|o| print(&r, o));
+        assert!(out.contains("Changes to be committed:\n\tmodified:  a.txt"), "{out}");
+        assert!(out.contains("Untracked files:\n\tc.txt"), "{out}");
+    }
+
+    #[test]
+    fn untracked_directories_collapse() {
+        let r = repo("status-collapse");
+        put(&r, "tracked/x", "x");
+        stage::add(&r, &r.root, &args(&["tracked"])).unwrap();
+        put(&r, "newdir/a", "a");
+        put(&r, "newdir/deep/b", "b");
+        put(&r, "tracked/new", "n");
+        let st = compute(&r).unwrap();
+        assert_eq!(st.untracked, ["newdir/", "tracked/new"]);
+    }
+
+    #[test]
+    fn exec_bit_change_shows_as_modification() {
+        let r = repo("status-exec");
+        put(&r, "run.sh", "#!/bin/sh\n");
+        stage::add(&r, &r.root, &args(&["run.sh"])).unwrap();
+        do_commit(&r);
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(r.root.join("run.sh"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(compute(&r).unwrap().unstaged, [(Change::Modified, "run.sh".to_string())]);
+    }
+
+    #[test]
+    fn compare_reports_sorted_changes() {
+        use crate::id::Id;
+        use crate::tree::Mode;
+        let mut old = FileMap::new();
+        let mut new = FileMap::new();
+        old.insert("a".into(), (Mode::File, Id([1; 32])));
+        old.insert("b".into(), (Mode::File, Id([2; 32])));
+        new.insert("b".into(), (Mode::File, Id([3; 32])));
+        new.insert("c".into(), (Mode::File, Id([4; 32])));
+        let c = compare(&old, &new);
+        assert_eq!(
+            c,
+            [(Change::Deleted, "a".to_string()), (Change::Modified, "b".to_string()), (Change::Added, "c".to_string())]
+        );
+    }
+}
