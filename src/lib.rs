@@ -27,6 +27,7 @@ pub mod sha256;
 pub mod stage;
 pub mod status;
 pub mod store;
+pub mod switch;
 #[cfg(test)]
 pub(crate) mod testutil;
 pub mod timefmt;
