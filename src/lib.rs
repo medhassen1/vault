@@ -10,9 +10,12 @@
 
 pub mod commit;
 pub mod compress;
+pub mod diff;
 pub mod error;
 pub mod hex;
 pub mod id;
+pub mod ignore;
+pub mod index;
 pub mod object;
 pub mod sha256;
 pub mod store;
