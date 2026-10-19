@@ -8,6 +8,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod branches;
 pub mod commit;
 pub mod compress;
 pub mod diff;
@@ -18,6 +19,7 @@ pub mod history;
 pub mod id;
 pub mod ignore;
 pub mod index;
+pub mod inspect;
 pub mod object;
 pub mod refs;
 pub mod repo;
