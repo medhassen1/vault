@@ -17,9 +17,12 @@ pub mod id;
 pub mod ignore;
 pub mod index;
 pub mod object;
+pub mod refs;
+pub mod repo;
 pub mod sha256;
 pub mod store;
 pub mod tree;
+pub mod worktree;
 
 pub use error::{Error, Result};
 pub use id::Id;
