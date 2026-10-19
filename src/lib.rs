@@ -11,8 +11,10 @@
 pub mod commit;
 pub mod compress;
 pub mod diff;
+pub mod diffview;
 pub mod error;
 pub mod hex;
+pub mod history;
 pub mod id;
 pub mod ignore;
 pub mod index;
