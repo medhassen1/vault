@@ -20,7 +20,12 @@ pub mod object;
 pub mod refs;
 pub mod repo;
 pub mod sha256;
+pub mod stage;
+pub mod status;
 pub mod store;
+#[cfg(test)]
+pub(crate) mod testutil;
+pub mod timefmt;
 pub mod tree;
 pub mod worktree;
 
