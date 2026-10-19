@@ -1,0 +1,323 @@
+//! Command dispatch for the `vault` binary.
+
+use std::io::Write;
+use std::path::Path;
+
+use crate::args::{self, Parsed};
+use crate::branches;
+use crate::diffview::{self, Snapshot};
+use crate::error::Error;
+use crate::history::{self, LogOptions};
+use crate::inspect::{self, CatMode};
+use crate::repo::Repo;
+use crate::stage::{self, CommitOptions};
+use crate::status;
+use crate::switch::{self, ResetMode};
+use crate::tree::{self, FileMap};
+use crate::worktree;
+
+pub const USAGE: &str = "usage: vault <command> [options]
+
+Everyday commands:
+  init [path]                     create an empty repository
+  add <path>...                   stage files (use `.` for everything)
+  status                          show staged, unstaged and untracked changes
+  commit -m <msg> [-a]            record the staged snapshot
+  log [--oneline] [-n N] [rev]    show history
+  diff [--staged] [rev [rev]] [-- path...]
+                                  show changes as unified diffs
+  show [rev]                      show a commit, tree or blob
+  branch [name [start]]           list or create branches (-d/-D name deletes)
+  checkout [-b name] <target>     switch branch or commit
+  reset [--soft|--mixed|--hard] [rev]
+                                  move the current branch
+  tag [name [rev]]                list or create tags (-d name deletes)
+  config [key [value]]            read or write configuration (--list)
+
+Plumbing:
+  cat-file (-t|-s|-p) <rev>       inspect an object
+  hash-object [-w] <file>         compute (and optionally store) a blob id
+  ls-tree [-r] [rev]              list a tree
+  ls-files                        list staged paths
+
+  help, version";
+
+pub enum Fail {
+    Usage(String),
+    Error(Error),
+}
+
+impl From<Error> for Fail {
+    fn from(e: Error) -> Self {
+        Fail::Error(e)
+    }
+}
+
+impl From<std::io::Error> for Fail {
+    fn from(e: std::io::Error) -> Self {
+        Fail::Error(e.into())
+    }
+}
+
+impl From<args::ArgError> for Fail {
+    fn from(e: args::ArgError) -> Self {
+        Fail::Usage(e.to_string())
+    }
+}
+
+type Outcome = std::result::Result<(), Fail>;
+
+fn usage(msg: &str) -> Fail {
+    Fail::Usage(msg.to_string())
+}
+
+fn parse(rest: &[String], values: &[&str], flags: &[&str]) -> std::result::Result<Parsed, Fail> {
+    Ok(args::parse(rest, values, flags)?)
+}
+
+fn open(cwd: &Path) -> std::result::Result<Repo, Fail> {
+    Ok(Repo::discover(cwd)?)
+}
+
+/// Run one command line. Returns the process exit code: 0 on success, 1 on
+/// an operational error and 2 on a usage error.
+pub fn run(argv: &[String], cwd: &Path, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
+    match dispatch(argv, cwd, out) {
+        Ok(()) => 0,
+        Err(Fail::Usage(m)) => {
+            let _ = writeln!(err, "vault: {m}\n\n{USAGE}");
+            2
+        }
+        Err(Fail::Error(Error::Io(e))) if e.kind() == std::io::ErrorKind::BrokenPipe => 0,
+        Err(Fail::Error(e)) => {
+            let _ = writeln!(err, "error: {e}");
+            1
+        }
+    }
+}
+
+fn dispatch(argv: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
+    let Some(cmd) = argv.first() else {
+        return Err(usage("missing command"));
+    };
+    let rest = &argv[1..];
+    match cmd.as_str() {
+        "help" | "--help" | "-h" => Ok(writeln!(out, "{USAGE}")?),
+        "version" | "--version" | "-V" => Ok(writeln!(out, "vault {}", env!("CARGO_PKG_VERSION"))?),
+        "init" => cmd_init(rest, cwd, out),
+        "add" => cmd_add(rest, cwd),
+        "status" => Ok(status::print(&open(cwd)?, out)?),
+        "commit" => cmd_commit(rest, cwd, out),
+        "log" => cmd_log(rest, cwd, out),
+        "diff" => cmd_diff(rest, cwd, out),
+        "show" => {
+            let p = parse(rest, &[], &[])?;
+            let rev = p.positional.first().map(String::as_str).unwrap_or("HEAD");
+            Ok(history::show(&open(cwd)?, rev, out)?)
+        }
+        "cat-file" => cmd_cat_file(rest, cwd, out),
+        "hash-object" => {
+            let p = parse(rest, &[], &["-w"])?;
+            let file = p.positional.first().ok_or_else(|| usage("hash-object needs a file"))?;
+            let id = inspect::hash_object(&open(cwd)?, cwd, file, p.flag("-w"))?;
+            Ok(writeln!(out, "{id}")?)
+        }
+        "ls-tree" => {
+            let p = parse(rest, &[], &["-r"])?;
+            let rev = p.positional.first().map(String::as_str).unwrap_or("HEAD");
+            Ok(inspect::ls_tree(&open(cwd)?, rev, p.flag("-r"), out)?)
+        }
+        "ls-files" => Ok(inspect::ls_files(&open(cwd)?, out)?),
+        "branch" => cmd_branch(rest, cwd, out),
+        "tag" => cmd_tag(rest, cwd, out),
+        "checkout" => {
+            let p = parse(rest, &["-b"], &[])?;
+            let target = p.positional.first().map(String::as_str);
+            let repo = open(cwd)?;
+            match (p.value("-b"), target) {
+                (Some(name), start) => {
+                    Ok(switch::checkout(&repo, start.unwrap_or("HEAD"), Some(name), out)?)
+                }
+                (None, Some(t)) => Ok(switch::checkout(&repo, t, None, out)?),
+                (None, None) => Err(usage("checkout needs a branch or revision")),
+            }
+        }
+        "reset" => {
+            let p = parse(rest, &[], &["--soft", "--mixed", "--hard"])?;
+            let mode = if p.flag("--hard") {
+                ResetMode::Hard
+            } else if p.flag("--soft") {
+                ResetMode::Soft
+            } else {
+                ResetMode::Mixed
+            };
+            let rev = p.positional.first().map(String::as_str).unwrap_or("HEAD");
+            Ok(switch::reset(&open(cwd)?, mode, rev, out)?)
+        }
+        "config" => cmd_config(rest, cwd, out),
+        other => Err(usage(&format!("unknown command {other:?}"))),
+    }
+}
+
+fn cmd_init(rest: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
+    let p = parse(rest, &[], &[])?;
+    let target = match p.positional.first() {
+        Some(d) => cwd.join(d),
+        None => cwd.to_path_buf(),
+    };
+    let repo = Repo::init(&target)?;
+    Ok(writeln!(out, "Initialized empty vault repository in {}", repo.dir.display())?)
+}
+
+fn cmd_add(rest: &[String], cwd: &Path) -> Outcome {
+    let p = parse(rest, &[], &[])?;
+    let mut paths = p.positional;
+    paths.extend(p.after_dashes);
+    stage::add(&open(cwd)?, cwd, &paths)?;
+    Ok(())
+}
+
+fn cmd_commit(rest: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
+    let p = parse(rest, &["-m"], &["-a", "--allow-empty"])?;
+    if p.values("-m").is_empty() {
+        return Err(usage("commit needs a message: -m <message>"));
+    }
+    let opts = CommitOptions {
+        message: p.values("-m").join("\n\n"),
+        all: p.flag("-a"),
+        allow_empty: p.flag("--allow-empty"),
+        time: None,
+    };
+    stage::commit(&open(cwd)?, &opts, out)?;
+    Ok(())
+}
+
+fn cmd_log(rest: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
+    let p = parse(rest, &["-n"], &["--oneline"])?;
+    let limit = match p.value("-n") {
+        Some(n) => Some(n.parse::<usize>().map_err(|_| usage("-n needs a number"))?),
+        None => None,
+    };
+    let start = p.positional.first().cloned().unwrap_or_else(|| "HEAD".to_string());
+    history::log(&open(cwd)?, &LogOptions { limit, oneline: p.flag("--oneline"), start }, out)?;
+    Ok(())
+}
+
+fn tree_snapshot(repo: &Repo, spec: &str) -> std::result::Result<Snapshot, Fail> {
+    let (_, commit) = repo.resolve_commit(spec)?;
+    Ok(diffview::from_files(&tree::flatten(&repo.store, &commit.tree)?))
+}
+
+fn cmd_diff(rest: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
+    let p = parse(rest, &[], &["--staged"])?;
+    let repo = open(cwd)?;
+    let mut revs: Vec<String> = Vec::new();
+    let mut paths: Vec<String> = p.after_dashes.clone();
+    for arg in &p.positional {
+        if revs.len() < 2 && p.after_dashes.is_empty() && repo.resolve(arg).is_ok() {
+            revs.push(arg.clone());
+        } else {
+            paths.push(arg.clone());
+        }
+    }
+    let filters = paths
+        .iter()
+        .map(|a| worktree::repo_relative(&repo, cwd, a))
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    let index = repo.load_index()?;
+    let staged = p.flag("--staged");
+    let (old, new): (Snapshot, Snapshot) = match (revs.len(), staged) {
+        (0, false) => (
+            diffview::from_files(&index.files),
+            diffview::from_worktree(&repo, index.files.keys().cloned()),
+        ),
+        (0, true) => (
+            diffview::from_files(&status::head_files(&repo)?),
+            diffview::from_files(&index.files),
+        ),
+        (1, true) => (tree_snapshot(&repo, &revs[0])?, diffview::from_files(&index.files)),
+        (1, false) => {
+            let old = tree_snapshot(&repo, &revs[0])?;
+            let names: Vec<String> = old.keys().chain(index.files.keys()).cloned().collect();
+            let new = diffview::from_worktree(&repo, names);
+            (old, new)
+        }
+        (_, true) => return Err(usage("--staged cannot be combined with two revisions")),
+        (_, false) => (tree_snapshot(&repo, &revs[0])?, tree_snapshot(&repo, &revs[1])?),
+    };
+    diffview::render(&repo, &old, &new, &filters, 3, out)?;
+    Ok(())
+}
+
+fn cmd_cat_file(rest: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
+    let p = parse(rest, &[], &["-t", "-s", "-p"])?;
+    let mode = match (p.flag("-t"), p.flag("-s"), p.flag("-p")) {
+        (true, false, false) => CatMode::Type,
+        (false, true, false) => CatMode::Size,
+        (false, false, true) => CatMode::Pretty,
+        _ => return Err(usage("cat-file needs exactly one of -t, -s, -p")),
+    };
+    let rev = p.positional.first().ok_or_else(|| usage("cat-file needs a revision"))?;
+    Ok(inspect::cat_file(&open(cwd)?, mode, rev, out)?)
+}
+
+fn cmd_branch(rest: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
+    let p = parse(rest, &[], &["-d", "-D", "-l"])?;
+    let repo = open(cwd)?;
+    if p.flag("-d") || p.flag("-D") {
+        if p.positional.is_empty() {
+            return Err(usage("branch -d needs a branch name"));
+        }
+        for name in &p.positional {
+            let id = branches::delete_branch(&repo, name, p.flag("-D"))?;
+            writeln!(out, "Deleted branch {name} (was {}).", id.short(8))?;
+        }
+        return Ok(());
+    }
+    match p.positional.as_slice() {
+        [] => Ok(branches::list_branches(&repo, out)?),
+        [name] => Ok(drop(branches::create_branch(&repo, name, "HEAD")?)),
+        [name, start] => Ok(drop(branches::create_branch(&repo, name, start)?)),
+        _ => Err(usage("branch takes at most a name and a start point")),
+    }
+}
+
+fn cmd_tag(rest: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
+    let p = parse(rest, &[], &["-d"])?;
+    let repo = open(cwd)?;
+    if p.flag("-d") {
+        let name = p.positional.first().ok_or_else(|| usage("tag -d needs a tag name"))?;
+        let id = branches::delete_tag(&repo, name)?;
+        return Ok(writeln!(out, "Deleted tag {name} (was {}).", id.short(8))?);
+    }
+    match p.positional.as_slice() {
+        [] => Ok(branches::list_tags(&repo, out)?),
+        [name] => Ok(drop(branches::create_tag(&repo, name, "HEAD")?)),
+        [name, rev] => Ok(drop(branches::create_tag(&repo, name, rev)?)),
+        _ => Err(usage("tag takes at most a name and a revision")),
+    }
+}
+
+fn cmd_config(rest: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
+    let p = parse(rest, &[], &["-l"])?;
+    let repo = open(cwd)?;
+    match p.positional.as_slice() {
+        [] if p.flag("-l") => {
+            for (k, v) in repo.config_list() {
+                writeln!(out, "{k}={v}")?;
+            }
+            Ok(())
+        }
+        [key] => match repo.config_get(key) {
+            Some(v) => Ok(writeln!(out, "{v}")?),
+            None => Err(Fail::Error(Error::not_found(format!("config key {key}")))),
+        },
+        [key, value] => Ok(repo.config_set(key, value)?),
+        _ => Err(usage("config takes `--list`, `<key>` or `<key> <value>`")),
+    }
+}
+
+#[allow(dead_code)]
+fn files_of(map: &FileMap) -> usize {
+    map.len()
+}
