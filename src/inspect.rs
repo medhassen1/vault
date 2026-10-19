@@ -8,7 +8,6 @@ use crate::id::Id;
 use crate::object::{self, Kind};
 use crate::repo::Repo;
 use crate::tree::{self, Mode};
-use crate::worktree;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CatMode {
@@ -81,12 +80,6 @@ pub fn mode_name(mode: Mode) -> &'static str {
         Mode::Exec => "executable",
         Mode::Dir => "directory",
     }
-}
-
-#[allow(dead_code)]
-fn unused(repo: &Repo) -> Result<()> {
-    let _ = worktree::load_ignore(repo);
-    Ok(())
 }
 
 #[cfg(test)]
