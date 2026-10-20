@@ -442,3 +442,63 @@ fn status_can_collapse_moves_into_renames() {
     assert!(long.contains("renamed:   old.txt -> dir.txt"), "{long}");
     assert!(!long.contains("nothing to commit"), "{long}");
 }
+
+#[test]
+fn merge_base_prints_the_fork_point_and_checks_ancestry() {
+    let d = repo("merge-base-cli");
+    commit_at(&d, "a.txt", "a\n", "base", "1700000000");
+    let fork = vault(&d, &["merge-base", "HEAD", "HEAD"]).ok();
+    vault(&d, &["checkout", "-b", "topic"]).ok();
+    commit_at(&d, "t.txt", "t\n", "topic", "1700000100");
+    vault(&d, &["checkout", "main"]).ok();
+    commit_at(&d, "m.txt", "m\n", "main", "1700000200");
+    assert_eq!(vault(&d, &["merge-base", "main", "topic"]).ok(), fork);
+    assert_eq!(
+        vault(&d, &["merge-base", "--all", "main", "topic"]).ok(),
+        fork
+    );
+    assert_eq!(
+        vault(&d, &["merge-base", "--is-ancestor", "main~1", "main"]).code,
+        0
+    );
+    assert_eq!(
+        vault(&d, &["merge-base", "--is-ancestor", "topic", "main"]).code,
+        1
+    );
+    assert_eq!(vault(&d, &["merge-base", "main"]).code, 2);
+}
+
+#[test]
+fn checkout_ours_and_theirs_resolve_whole_files() {
+    let d = conflicted("take-sides");
+    vault(&d, &["merge", "topic"]);
+    let unmerged = vault(&d, &["ls-files", "-u"]).ok();
+    let stages: Vec<&str> = unmerged
+        .lines()
+        .map(|l| l.split('\t').next().unwrap())
+        .collect();
+    assert_eq!(stages.len(), 3, "{unmerged}");
+    assert!(stages[0].ends_with(" 1") && stages[1].ends_with(" 2") && stages[2].ends_with(" 3"));
+    assert!(
+        unmerged.lines().all(|l| l.ends_with("\tstory.txt")),
+        "{unmerged}"
+    );
+
+    assert!(vault(&d, &["checkout", "--theirs", "story.txt"])
+        .ok()
+        .contains("Took theirs"));
+    assert_eq!(read(&d, "story.txt"), "intro\nTOPIC middle\nend\n");
+    vault(&d, &["checkout", "--ours", "--", "story.txt"]).ok();
+    assert_eq!(read(&d, "story.txt"), "intro\nMAIN middle\nend\n");
+    assert_eq!(vault(&d, &["status", "-s"]).ok(), "UU story.txt\n");
+    vault(&d, &["add", "story.txt"]).ok();
+    assert_eq!(vault(&d, &["ls-files", "-u"]).ok(), "");
+    assert!(vault(&d, &["commit"]).ok().contains("Merge branch 'topic'"));
+
+    assert!(vault(&d, &["checkout", "--ours", "story.txt"])
+        .fail()
+        .contains("no merge conflict"));
+    assert!(vault(&d, &["checkout", "--ours"])
+        .fail()
+        .contains("at least one conflicted path"));
+}
