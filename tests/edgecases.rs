@@ -46,3 +46,23 @@ fn nested_branch_names() {
     assert!(vault(&d, &["branch", "bad..name"]).fail().contains("invalid name"));
     assert!(vault(&d, &["branch", "-x"]).code == 2);
 }
+
+#[test]
+fn many_files_and_directories() {
+    let d = repo("many");
+    for i in 0..300 {
+        write(&d, &format!("dir{}/sub{}/file{i}.txt", i % 7, i % 3), &format!("content {i}\n").repeat(5));
+    }
+    vault(&d, &["add", "."]).ok();
+    vault(&d, &["commit", "-m", "bulk"]).ok();
+    assert_eq!(vault(&d, &["ls-files"]).ok().lines().count(), 300);
+    assert_eq!(vault(&d, &["status", "-s"]).ok(), "");
+    write(&d, "dir3/sub0/file3.txt", "changed\n");
+    assert_eq!(vault(&d, &["status", "-s"]).ok(), " M dir3/sub0/file3.txt\n");
+    vault(&d, &["commit", "-am", "tweak"]).ok();
+    let diff = vault(&d, &["diff", "HEAD~1", "HEAD", "--stat"]).ok();
+    assert!(diff.contains("1 file changed"), "{diff}");
+    fs::remove_dir_all(d.join("dir0")).unwrap();
+    vault(&d, &["reset", "--hard"]).ok();
+    assert!(d.join("dir0/sub0").exists());
+}
