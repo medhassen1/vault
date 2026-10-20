@@ -110,3 +110,13 @@ fn file_replaced_by_directory_and_back() {
     assert_eq!(read(&d, "thing/inner.txt"), "now a directory\n");
     assert_eq!(vault(&d, &["status", "-s"]).ok(), "");
 }
+
+#[test]
+fn commit_dates_are_recorded_in_utc() {
+    let d = repo("dates");
+    write(&d, "f", "x\n");
+    vault(&d, &["add", "f"]).ok();
+    vault_at(&d, Some("1700000000"), &["commit", "-m", "dated"]).ok();
+    let log = vault(&d, &["log"]).ok();
+    assert!(log.contains("Date:   2023-11-14 22:13:20 +0000"), "{log}");
+}
