@@ -56,6 +56,34 @@ fn selected(path: &str, filters: &[String]) -> bool {
             .any(|f| f.is_empty() || path == f || path.starts_with(&format!("{f}/")))
 }
 
+/// One letter per differing file: `A`dded, `D`eleted or `M`odified (content
+/// or mode), sorted by path.
+pub fn changed_files(
+    repo: &Repo,
+    old: &Snapshot,
+    new: &Snapshot,
+    filters: &[String],
+) -> Result<Vec<(char, String)>> {
+    let paths: BTreeSet<&String> = old.keys().chain(new.keys()).collect();
+    let mut out = Vec::new();
+    for path in paths.into_iter().filter(|p| selected(p, filters)) {
+        let (o, n) = (old.get(path), new.get(path));
+        let letter = match (o, n) {
+            (None, Some(_)) => 'A',
+            (Some(_), None) => 'D',
+            (Some((om, os)), Some((nm, ns))) => {
+                if om == nm && bytes(repo, path, os)? == bytes(repo, path, ns)? {
+                    continue;
+                }
+                'M'
+            }
+            (None, None) => continue,
+        };
+        out.push((letter, path.clone()));
+    }
+    Ok(out)
+}
+
 /// Write a git-style diff of every differing file. Returns the number of
 /// files that differ.
 pub fn render(
@@ -312,6 +340,39 @@ mod tests {
         assert!(out.contains("Binary files a/bin and b/bin differ"), "{out}");
         assert!(out.contains("old mode 100644\nnew mode 100755\n"), "{out}");
         assert!(!out.contains("@@"), "{out}");
+    }
+
+    #[test]
+    fn changed_files_classifies_each_path() {
+        let r = repo("diffview-changed");
+        let blob = |t: &str| r.store.write(Kind::Blob, t.as_bytes()).unwrap();
+        let old: FileMap = [
+            ("kept".to_string(), (Mode::File, blob("same"))),
+            ("edited".to_string(), (Mode::File, blob("one"))),
+            ("gone".to_string(), (Mode::File, blob("x"))),
+            ("chmod".to_string(), (Mode::File, blob("run"))),
+        ]
+        .into();
+        let new: FileMap = [
+            ("kept".to_string(), (Mode::File, blob("same"))),
+            ("edited".to_string(), (Mode::File, blob("two"))),
+            ("added/deep.txt".to_string(), (Mode::File, blob("n"))),
+            ("chmod".to_string(), (Mode::Exec, blob("run"))),
+        ]
+        .into();
+        let (o, n) = (from_files(&old), from_files(&new));
+        let all = changed_files(&r, &o, &n, &[]).unwrap();
+        assert_eq!(
+            all,
+            [
+                ('A', "added/deep.txt".to_string()),
+                ('M', "chmod".to_string()),
+                ('M', "edited".to_string()),
+                ('D', "gone".to_string())
+            ]
+        );
+        let only = changed_files(&r, &o, &n, &["added".to_string()]).unwrap();
+        assert_eq!(only.len(), 1);
     }
 
     #[test]
