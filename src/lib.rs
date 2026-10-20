@@ -26,6 +26,7 @@ pub mod inspect;
 pub mod merge3;
 pub mod mergebase;
 pub mod object;
+pub mod opstate;
 pub mod refs;
 pub mod repo;
 pub mod sha256;
