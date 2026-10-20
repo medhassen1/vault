@@ -69,8 +69,8 @@ tree, our tree and their tree, what is the merged tree?
    with two parents; `pick` makes a commit with one parent and (for
    cherry-pick) the original author; `rebase` repeats `pick` along a todo
    list; `stash` applies a snapshot commit against the commit it was taken
-   on. Only `merge` swaps base and sides in interesting ways: `revert` is a
-   pick with the commit's tree as base and its parent's as "theirs".
+   on. `revert` is a pick with the commit's tree as base and its parent's tree
+   as "theirs".
 
 Half-finished operations leave small state files (see the format document),
 checked by `opstate`, so only one runs at a time and `status`, `checkout`,
