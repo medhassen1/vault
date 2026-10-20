@@ -255,7 +255,7 @@ mod tests {
     fn random_histories_blame_each_line_to_the_commit_that_first_wrote_it() {
         for seed in 1..=6u64 {
             let r = repo(&format!("blame-random-{seed}"));
-            let mut state = seed * 2_654_435_761 | 1;
+            let mut state = (seed * 2_654_435_761) | 1;
             let mut rnd = move |n: u64| {
                 state ^= state << 13;
                 state ^= state >> 7;
