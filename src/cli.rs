@@ -133,9 +133,10 @@ fn dispatch(argv: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
         }
         "restore" => {
             let p = parse(rest, &[], &["--staged", "-S"])?;
+            let staged = p.flag("--staged") || p.flag("-S");
             let mut paths = p.positional;
             paths.extend(p.after_dashes);
-            fileops::restore(&open(cwd)?, cwd, &paths, p.flag("--staged") || p.flag("-S"))?;
+            fileops::restore(&open(cwd)?, cwd, &paths, staged)?;
             Ok(())
         }
         "clean" => {
