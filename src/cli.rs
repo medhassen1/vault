@@ -262,11 +262,10 @@ fn cmd_add(rest: &[String], cwd: &Path) -> Outcome {
 
 fn cmd_commit(rest: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
     let p = parse(rest, &["-m"], &["-a", "--allow-empty", "--amend"])?;
-    let repo = open(cwd)?;
-    if p.values("-m").is_empty()
-        && !p.flag("--amend")
-        && !repo.state_exists(crate::opstate::MERGE_HEAD)
-    {
+    let merging = Repo::discover(cwd)
+        .map(|r| r.state_exists(crate::opstate::MERGE_HEAD))
+        .unwrap_or(false);
+    if p.values("-m").is_empty() && !p.flag("--amend") && !merging {
         return Err(usage("commit needs a message: -m <message>"));
     }
     let opts = CommitOptions {
