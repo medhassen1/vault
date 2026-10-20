@@ -1,4 +1,4 @@
-.PHONY: build release test lint fmt fmt-check check clean
+.PHONY: build release test lint fmt fmt-check check demo clean
 
 build:
 	cargo build
@@ -19,6 +19,9 @@ fmt-check:
 	cargo fmt --all -- --check
 
 check: fmt-check lint test
+
+demo: release
+	./scripts/demo.sh target/release/vault
 
 clean:
 	cargo clean
