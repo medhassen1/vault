@@ -354,3 +354,34 @@ fn blame_shows_the_commit_behind_every_line() {
         .fail()
         .contains("missing.txt"));
 }
+
+#[test]
+fn merge_carries_edits_across_a_rename() {
+    let d = repo("merge-rename");
+    let body = "alpha\nbeta\ngamma\ndelta\nepsilon\nzeta\n";
+    commit_at(&d, "greek.txt", body, "base", "1700000000");
+    vault(&d, &["checkout", "-b", "topic"]).ok();
+    commit_at(
+        &d,
+        "greek.txt",
+        &body.replace("zeta", "ZETA"),
+        "topic edits zeta",
+        "1700000100",
+    );
+    vault(&d, &["checkout", "main"]).ok();
+    vault_at(&d, Some("1700000200"), &["mv", "greek.txt", "letters.txt"]).ok();
+    vault_at(
+        &d,
+        Some("1700000200"),
+        &["commit", "-m", "rename greek to letters"],
+    )
+    .ok();
+    let out = vault_at(&d, Some("1700000300"), &["merge", "topic"]).ok();
+    assert!(
+        out.contains("Carried edits across the rename greek.txt -> letters.txt"),
+        "{out}"
+    );
+    assert!(!d.join("greek.txt").exists());
+    assert_eq!(read(&d, "letters.txt"), body.replace("zeta", "ZETA"));
+    assert_eq!(vault(&d, &["status", "-s"]).ok(), "");
+}
