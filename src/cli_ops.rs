@@ -6,6 +6,7 @@ use std::path::Path;
 
 use crate::cli::{open, parse, usage, Fail, Outcome};
 use crate::merge::{self, MergeOptions, MergeResult};
+use crate::pick::{self, Kind, PickOptions, PickResult};
 
 pub fn cmd_merge(rest: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
     let p = parse(rest, &["-m"], &["--no-ff", "--abort", "--continue"])?;
@@ -29,6 +30,35 @@ pub fn cmd_merge(rest: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
     };
     match merge::merge(&repo, rev, &opts, out)? {
         MergeResult::Conflicted(_) => Err(Fail::Stopped),
+        _ => Ok(()),
+    }
+}
+
+/// `cherry-pick` and `revert` share their whole command line.
+pub fn cmd_pick(kind: Kind, rest: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
+    let p = parse(rest, &[], &["--continue", "--abort", "--no-commit", "-n"])?;
+    let repo = open(cwd)?;
+    if p.flag("--abort") {
+        pick::abort_pick(&repo, out)?;
+        writeln!(out, "{} aborted.", kind.name())?;
+        return Ok(());
+    }
+    if p.flag("--continue") {
+        pick::continue_pick(&repo, None, out)?;
+        return Ok(());
+    }
+    let [rev] = p.positional.as_slice() else {
+        return Err(usage(&format!(
+            "{} needs exactly one revision",
+            kind.name()
+        )));
+    };
+    let opts = PickOptions {
+        no_commit: p.flag("--no-commit") || p.flag("-n"),
+        time: None,
+    };
+    match pick::pick(&repo, kind, rev, &opts, out)? {
+        PickResult::Conflicted(_) => Err(Fail::Stopped),
         _ => Ok(()),
     }
 }
