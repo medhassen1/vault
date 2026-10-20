@@ -763,3 +763,28 @@ fn blame_can_be_limited_to_a_line_range() {
         .fail()
         .contains("not a line range"));
 }
+
+#[test]
+fn diff_can_list_only_names_or_statuses() {
+    let d = repo("diff-names");
+    commit_at(&d, "keep.txt", "k\n", "base", "1700000000");
+    commit_at(&d, "edit.txt", "one\n", "second file", "1700000001");
+    commit_at(&d, "drop.txt", "d\n", "third file", "1700000002");
+    vault(&d, &["rm", "drop.txt"]).ok();
+    write(&d, "edit.txt", "two\n");
+    write(&d, "sub/new.txt", "n\n");
+    vault(&d, &["add", "."]).ok();
+    assert_eq!(
+        vault(&d, &["diff", "--staged", "--name-only"]).ok(),
+        "drop.txt\nedit.txt\nsub/new.txt\n"
+    );
+    assert_eq!(
+        vault(&d, &["diff", "--cached", "--name-status"]).ok(),
+        "D\tdrop.txt\nM\tedit.txt\nA\tsub/new.txt\n"
+    );
+    assert_eq!(
+        vault(&d, &["diff", "--staged", "--name-only", "--", "sub"]).ok(),
+        "sub/new.txt\n"
+    );
+    assert_eq!(vault(&d, &["diff", "HEAD", "HEAD", "--name-only"]).ok(), "");
+}
