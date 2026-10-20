@@ -35,6 +35,18 @@ pub fn walk(repo: &Repo, start: &[Id]) -> Result<Vec<(Id, Commit)>> {
     Ok(out)
 }
 
+/// `start` and then its first parent, and so on back to a root.
+pub fn first_parent_chain(repo: &Repo, start: &Id) -> Result<Vec<(Id, Commit)>> {
+    let mut out = Vec::new();
+    let mut next = Some(*start);
+    while let Some(id) = next {
+        let c = repo.read_commit(&id)?;
+        next = c.parents.first().copied();
+        out.push((id, c));
+    }
+    Ok(out)
+}
+
 /// Is `ancestor` reachable from `descendant` (a commit counts as its own ancestor)?
 pub fn is_ancestor(repo: &Repo, ancestor: &Id, descendant: &Id) -> Result<bool> {
     Ok(walk(repo, &[*descendant])?
@@ -72,6 +84,10 @@ fn print_full(id: &Id, c: &Commit, deco: &[String], out: &mut dyn Write) -> Resu
     } else {
         writeln!(out, "commit {id} ({})", deco.join(", "))?;
     }
+    if c.parents.len() > 1 {
+        let parents: Vec<String> = c.parents.iter().map(|p| p.short(8)).collect();
+        writeln!(out, "Merge: {}", parents.join(" "))?;
+    }
     writeln!(out, "Author: {}", c.author)?;
     writeln!(out, "Date:   {}\n", timefmt::format_utc(c.time))?;
     for line in c.message.trim_end().lines() {
@@ -84,9 +100,21 @@ fn print_full(id: &Id, c: &Commit, deco: &[String], out: &mut dyn Write) -> Resu
     Ok(())
 }
 
+/// Which commits `log` lists with respect to merges.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MergeFilter {
+    #[default]
+    All,
+    OnlyMerges,
+    NoMerges,
+}
+
 pub struct LogOptions {
     pub limit: Option<usize>,
     pub oneline: bool,
+    /// Follow only the first parent of each commit (the branch's own line).
+    pub first_parent: bool,
+    pub merges: MergeFilter,
     /// Draw the commit graph in the margin (always one line per commit).
     pub graph: bool,
     pub start: String,
@@ -99,9 +127,20 @@ pub fn log(repo: &Repo, opts: &LogOptions, out: &mut dyn Write) -> Result<usize>
     }
     let deco = decorations(repo)?;
     let mut shown = 0;
-    for (id, c) in walk(repo, &[start])? {
+    let commits = if opts.first_parent {
+        first_parent_chain(repo, &start)?
+    } else {
+        walk(repo, &[start])?
+    };
+    for (id, c) in commits {
         if opts.limit.is_some_and(|l| shown >= l) {
             break;
+        }
+        match opts.merges {
+            MergeFilter::All => {}
+            MergeFilter::OnlyMerges if c.parents.len() < 2 => continue,
+            MergeFilter::NoMerges if c.parents.len() > 1 => continue,
+            _ => {}
         }
         let names = deco.get(&id).cloned().unwrap_or_default();
         if opts.oneline {
@@ -209,6 +248,8 @@ mod tests {
                     limit: None,
                     oneline: true,
                     graph: false,
+                    first_parent: false,
+                    merges: MergeFilter::All,
                     start: "HEAD".into(),
                 },
                 o,
@@ -226,6 +267,8 @@ mod tests {
                     limit: Some(1),
                     oneline: false,
                     graph: false,
+                    first_parent: false,
+                    merges: MergeFilter::All,
                     start: "HEAD".into(),
                 },
                 o,
@@ -267,6 +310,8 @@ mod tests {
                 limit: None,
                 oneline: false,
                 graph: false,
+                first_parent: false,
+                merges: MergeFilter::All,
                 start: "HEAD".into()
             },
             &mut sink

@@ -29,7 +29,7 @@ Everyday commands:
   restore [--staged] <path>...    discard working-tree edits or unstage
   clean (-n|-f) [-d]              delete untracked files
   commit -m <msg> [-a] [--amend]  record the staged snapshot
-  log [--oneline] [--graph] [-n N] [rev]
+  log [--oneline] [--graph] [--first-parent] [--merges|--no-merges] [-n N] [rev]
                                   show history
   diff [--staged] [--stat] [-M] [rev [rev] | A..B | A...B] [-- path...]
                                   show changes as unified diffs
@@ -314,7 +314,17 @@ fn cmd_commit(rest: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
 }
 
 fn cmd_log(rest: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
-    let p = parse(rest, &["-n"], &["--oneline", "--graph"])?;
+    let p = parse(
+        rest,
+        &["-n"],
+        &[
+            "--oneline",
+            "--graph",
+            "--first-parent",
+            "--merges",
+            "--no-merges",
+        ],
+    )?;
     let limit = match p.value("-n") {
         Some(n) => Some(n.parse::<usize>().map_err(|_| usage("-n needs a number"))?),
         None => None,
@@ -330,6 +340,14 @@ fn cmd_log(rest: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
             limit,
             oneline: p.flag("--oneline"),
             graph: p.flag("--graph"),
+            first_parent: p.flag("--first-parent"),
+            merges: if p.flag("--merges") {
+                history::MergeFilter::OnlyMerges
+            } else if p.flag("--no-merges") {
+                history::MergeFilter::NoMerges
+            } else {
+                history::MergeFilter::All
+            },
             start,
         },
         out,
