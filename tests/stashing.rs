@@ -79,3 +79,22 @@ fn stash_pop_conflict_stops_and_keeps_the_entry() {
     assert!(read(&d, "a.txt").contains("<<<<<<< Updated upstream"));
     assert!(vault(&d, &["stash", "list"]).ok().contains("stash@{0}"));
 }
+
+#[test]
+fn stash_show_and_branch() {
+    let d = repo("stash-cli-show");
+    commit_file(&d, "a.txt", "one\n", "base");
+    write(&d, "a.txt", "two\n");
+    vault(&d, &["stash"]).ok();
+    let shown = vault(&d, &["stash", "show"]).ok();
+    assert!(shown.contains("-one") && shown.contains("+two"), "{shown}");
+    commit_file(&d, "b.txt", "moved on\n", "main moves");
+
+    let out = vault(&d, &["stash", "branch", "rescue"]).ok();
+    assert!(out.contains("Switched to branch 'rescue'"), "{out}");
+    assert_eq!(read(&d, "a.txt"), "two\n");
+    assert!(!d.join("b.txt").exists());
+    assert!(vault(&d, &["branch"]).ok().contains("* rescue"));
+    assert_eq!(vault(&d, &["stash", "list"]).ok(), "");
+    assert_eq!(vault(&d, &["stash", "branch"]).code, 2);
+}
