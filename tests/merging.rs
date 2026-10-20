@@ -385,3 +385,40 @@ fn merge_carries_edits_across_a_rename() {
     assert_eq!(read(&d, "letters.txt"), body.replace("zeta", "ZETA"));
     assert_eq!(vault(&d, &["status", "-s"]).ok(), "");
 }
+
+#[test]
+fn diff_detects_renames_only_when_asked() {
+    let d = repo("diff-renames");
+    let body = "one\ntwo\nthree\nfour\nfive\nsix\n";
+    commit_at(&d, "old.txt", body, "base", "1700000000");
+    vault_at(&d, Some("1700000100"), &["mv", "old.txt", "new.txt"]).ok();
+    write(&d, "new.txt", &body.replace("six", "SIX"));
+    vault(&d, &["add", "new.txt"]).ok();
+
+    let plain = vault(&d, &["diff", "--staged"]).ok();
+    assert!(
+        plain.contains("deleted file mode") && plain.contains("new file mode"),
+        "{plain}"
+    );
+
+    let renamed = vault(&d, &["diff", "--staged", "-M"]).ok();
+    assert!(renamed.contains("similarity index 83%"), "{renamed}");
+    assert!(
+        renamed.contains("rename from old.txt\nrename to new.txt"),
+        "{renamed}"
+    );
+    assert!(
+        renamed.contains("-six") && renamed.contains("+SIX"),
+        "{renamed}"
+    );
+    assert!(!renamed.contains("new file mode"), "{renamed}");
+
+    let pure = repo("diff-renames-pure");
+    commit_at(&pure, "a.txt", body, "base", "1700000000");
+    vault_at(&pure, Some("1700000100"), &["mv", "a.txt", "b.txt"]).ok();
+    let out = vault(&pure, &["diff", "--staged", "--find-renames"]).ok();
+    assert!(
+        out.contains("similarity index 100%") && !out.contains("@@"),
+        "{out}"
+    );
+}
