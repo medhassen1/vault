@@ -188,6 +188,41 @@ pub fn pop(repo: &Repo, n: usize, out: &mut dyn Write) -> Result<Applied> {
     Ok(result)
 }
 
+/// Print the diff a stash entry would apply (against the commit it was taken on).
+pub fn show(repo: &Repo, n: usize, out: &mut dyn Write) -> Result<usize> {
+    let (_, stash) = entry(repo, n)?;
+    let base = stash
+        .parents
+        .first()
+        .ok_or_else(|| Error::corrupt("stash entry has no parent"))?;
+    let old = tree::flatten(&repo.store, &repo.read_commit(base)?.tree)?;
+    let new = tree::flatten(&repo.store, &stash.tree)?;
+    crate::diffview::render(
+        repo,
+        &crate::diffview::from_files(&old),
+        &crate::diffview::from_files(&new),
+        &[],
+        3,
+        out,
+    )
+}
+
+/// Start a new branch at the commit the entry was taken on, apply the entry
+/// there and drop it. If applying conflicts the entry is kept.
+pub fn branch(repo: &Repo, name: &str, n: usize, out: &mut dyn Write) -> Result<Applied> {
+    let (_, stash) = entry(repo, n)?;
+    let base = *stash
+        .parents
+        .first()
+        .ok_or_else(|| Error::corrupt("stash entry has no parent"))?;
+    crate::branches::create_branch(repo, name, &base.to_hex())?;
+    if let Err(e) = switch::checkout(repo, name, None, out) {
+        crate::branches::delete_branch(repo, name, true)?;
+        return Err(e);
+    }
+    pop(repo, n, out)
+}
+
 /// Remove entry `n` without applying it.
 pub fn drop_entry(repo: &Repo, n: usize, out: &mut dyn Write) -> Result<Id> {
     let (id, _) = entry(repo, n)?;
@@ -355,6 +390,37 @@ mod tests {
         assert_eq!(parse_ref("{1}").unwrap(), 1);
         assert_eq!(parse_ref("2").unwrap(), 2);
         assert!(parse_ref("latest").is_err());
+    }
+
+    #[test]
+    fn show_prints_the_stashed_diff() {
+        let r = base("stash-show");
+        put(&r, "a.txt", "a1\nCHANGED\na3\n");
+        push(&r, None, Some(200), &mut Vec::new()).unwrap();
+        let text = capture(|o| show(&r, 0, o).map(|_| ()));
+        assert!(text.contains("-a2") && text.contains("+CHANGED"), "{text}");
+        assert!(!text.contains("b.txt"), "{text}");
+        assert!(show(&r, 3, &mut Vec::new()).is_err());
+    }
+
+    #[test]
+    fn branch_recreates_the_work_where_it_started() {
+        let r = base("stash-branch");
+        put(&r, "a.txt", "a1\nWIP\na3\n");
+        push(&r, None, Some(200), &mut Vec::new()).unwrap();
+        put(&r, "b.txt", "main moved\n");
+        commit(&r, "main moves on", 210);
+        let res = branch(&r, "rescue", 0, &mut Vec::new()).unwrap();
+        assert_eq!(res, Applied::Clean);
+        assert_eq!(r.head().unwrap(), Head::Branch("rescue".into()));
+        assert_eq!(read(&r, "a.txt"), "a1\nWIP\na3\n");
+        assert_eq!(
+            read(&r, "b.txt"),
+            "b\n",
+            "the new branch starts before main moved on"
+        );
+        assert_eq!(list(&r, &mut Vec::new()).unwrap(), 0);
+        assert!(branch(&r, "rescue", 0, &mut Vec::new()).is_err());
     }
 
     #[test]

@@ -142,6 +142,19 @@ pub fn cmd_stash(rest: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
                 Applied::Conflicted(_) => Err(Fail::Stopped),
             }
         }
+        "show" => {
+            stash::show(&repo, target(args)?, out)?;
+            Ok(())
+        }
+        "branch" => {
+            let Some(name) = args.first() else {
+                return Err(usage("stash branch needs a branch name"));
+            };
+            match stash::branch(&repo, name, target(&args[1..])?, out)? {
+                Applied::Clean => Ok(()),
+                Applied::Conflicted(_) => Err(Fail::Stopped),
+            }
+        }
         "drop" => {
             stash::drop_entry(&repo, target(args)?, out)?;
             Ok(())

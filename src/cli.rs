@@ -51,7 +51,8 @@ Everyday commands:
   rebase (--continue|--skip|--abort)
                                   resume or give up a stopped rebase
   blame <file> [rev]              show which commit last changed each line
-  stash [push [-m msg]|list|pop [n]|apply [n]|drop [n]|clear]
+  stash [push [-m msg]|list|show [n]|pop [n]|apply [n]|drop [n]|clear]
+  stash branch <name> [n]         turn a stash entry into a branch
                                   shelve local changes
   cherry-pick [-n] <rev|A..B>     apply the change a commit (or range) made onto HEAD
   revert [-n] <rev|A..B>          add commit(s) that undo others
