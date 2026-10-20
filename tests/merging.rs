@@ -601,3 +601,22 @@ fn status_shows_rebase_progress() {
     assert!(st.contains("You are rebasing onto "), "{st}");
     assert!(st.contains("step 1 of 2"), "{st}");
 }
+
+#[test]
+fn merge_ff_only_and_no_commit_flags() {
+    let d = repo("merge-flags");
+    commit_at(&d, "a.txt", "a\n", "base", "1700000000");
+    vault(&d, &["checkout", "-b", "topic"]).ok();
+    commit_at(&d, "t.txt", "t\n", "topic", "1700000100");
+    vault(&d, &["checkout", "main"]).ok();
+    commit_at(&d, "m.txt", "m\n", "main", "1700000200");
+    let err = vault(&d, &["merge", "--ff-only", "topic"]).fail();
+    assert!(err.contains("not possible to fast-forward"), "{err}");
+    let out = vault(&d, &["merge", "--no-commit", "topic"]).ok();
+    assert!(
+        out.contains("stopped before committing as requested"),
+        "{out}"
+    );
+    assert_eq!(vault(&d, &["status", "-s"]).ok(), "A  t.txt\n");
+    assert!(vault(&d, &["commit"]).ok().contains("Merge branch 'topic'"));
+}
