@@ -5,21 +5,39 @@ _vault() {
     cur="${COMP_WORDS[COMP_CWORD]}"
     prev="${COMP_WORDS[COMP_CWORD-1]}"
     cmds="init add status commit log diff show cat-file hash-object ls-tree ls-files \
-          branch checkout reset tag config rm mv restore clean help version"
+          branch checkout reset tag config rm mv restore clean merge merge-base rebase \
+          cherry-pick revert stash blame help version"
 
     if [[ $COMP_CWORD -eq 1 ]]; then
         COMPREPLY=($(compgen -W "$cmds" -- "$cur"))
         return
     fi
 
+    if [[ "$cur" == -* ]]; then
+        case "${COMP_WORDS[1]}" in
+            merge) COMPREPLY=($(compgen -W "--no-ff --ff-only --no-commit --abort --continue -m" -- "$cur")); return ;;
+            rebase) COMPREPLY=($(compgen -W "--continue --skip --abort" -- "$cur")); return ;;
+            cherry-pick|revert) COMPREPLY=($(compgen -W "--continue --abort --no-commit -n" -- "$cur")); return ;;
+            log) COMPREPLY=($(compgen -W "--oneline --graph --first-parent --merges --no-merges -n" -- "$cur")); return ;;
+            diff) COMPREPLY=($(compgen -W "--staged --cached --stat -M --find-renames" -- "$cur")); return ;;
+            status) COMPREPLY=($(compgen -W "-s -M --renames" -- "$cur")); return ;;
+            checkout) COMPREPLY=($(compgen -W "-b --ours --theirs" -- "$cur")); return ;;
+            merge-base) COMPREPLY=($(compgen -W "--all --is-ancestor" -- "$cur")); return ;;
+            ls-files) COMPREPLY=($(compgen -W "-u" -- "$cur")); return ;;
+        esac
+    fi
+
     case "${COMP_WORDS[1]}" in
-        checkout|show|log|reset|diff|ls-tree|cat-file)
+        checkout|show|log|reset|diff|ls-tree|cat-file|merge|merge-base|rebase|cherry-pick|revert|blame)
             local refs
             refs=$(vault branch 2>/dev/null | sed 's/^[* ] //'; vault tag 2>/dev/null)
             COMPREPLY=($(compgen -W "$refs HEAD" -- "$cur"))
             ;;
         branch|tag)
-            COMPREPLY=($(compgen -W "-d -D" -- "$cur"))
+            COMPREPLY=($(compgen -W "-d -D --merged --no-merged" -- "$cur"))
+            ;;
+        stash)
+            COMPREPLY=($(compgen -W "push list show pop apply drop clear branch" -- "$cur"))
             ;;
         add|rm|mv|restore|hash-object)
             COMPREPLY=($(compgen -f -- "$cur"))
