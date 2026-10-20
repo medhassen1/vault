@@ -12,11 +12,11 @@ use crate::status::head_files;
 use crate::tree::{self, FileMap};
 use crate::worktree;
 
-fn commit_files(repo: &Repo, id: &Id) -> Result<FileMap> {
+pub(crate) fn commit_files(repo: &Repo, id: &Id) -> Result<FileMap> {
     tree::flatten(&repo.store, &repo.read_commit(id)?.tree)
 }
 
-fn write_entry(repo: &Repo, path: &str, entry: &(tree::Mode, Id)) -> Result<()> {
+pub(crate) fn write_entry(repo: &Repo, path: &str, entry: &(tree::Mode, Id)) -> Result<()> {
     let data = repo.store.read_kind(&entry.1, Kind::Blob)?;
     worktree::write_file(repo, path, entry.0, &data)
 }
@@ -24,10 +24,15 @@ fn write_entry(repo: &Repo, path: &str, entry: &(tree::Mode, Id)) -> Result<()> 
 /// Replace the working tree and index with the commit `target`, but only
 /// for paths that differ between HEAD and `target`. Refuses (changing
 /// nothing) if that would lose local work.
-fn switch_tree(repo: &Repo, target: &Id) -> Result<()> {
+pub(crate) fn switch_tree(repo: &Repo, target: &Id) -> Result<()> {
     let from = head_files(repo)?;
     let to = commit_files(repo, target)?;
     let mut index = repo.load_index()?;
+    if index.has_conflicts() {
+        return Err(Error::invalid(
+            "you have unmerged paths; resolve them or give up with `vault merge --abort`",
+        ));
+    }
     let paths: BTreeSet<&String> = from.keys().chain(to.keys()).collect();
     let changed: Vec<&String> = paths
         .into_iter()
@@ -322,5 +327,28 @@ mod tests {
         assert_eq!(read(&r, "a.txt"), "2");
         assert!(status::compute(&r).unwrap().is_clean());
         assert!(reset(&r, ResetMode::Hard, "nonexistent", &mut Vec::new()).is_err());
+    }
+
+    #[test]
+    fn checkout_refuses_while_paths_are_unmerged() {
+        use crate::index::Conflict;
+        let r = repo("switch-unmerged");
+        put(&r, "f.txt", "x\n");
+        let first = commit(&r, "first");
+        branches::create_branch(&r, "other", "HEAD").unwrap();
+        let mut index = r.load_index().unwrap();
+        let entry = index.files["f.txt"];
+        index.set_conflict(
+            "f.txt",
+            Conflict {
+                base: Some(entry),
+                ours: Some(entry),
+                theirs: Some(entry),
+            },
+        );
+        r.save_index(&index).unwrap();
+        let err = checkout(&r, "other", None, &mut Vec::new()).unwrap_err();
+        assert!(err.to_string().contains("unmerged paths"), "{err}");
+        assert_eq!(r.head_commit().unwrap(), Some(first));
     }
 }
