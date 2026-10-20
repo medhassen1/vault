@@ -92,6 +92,26 @@ fn revert_message(c: &Commit, id: &Id) -> String {
     format!("Revert \"{}\"\n\nThis reverts commit {id}.\n", c.summary())
 }
 
+/// For `A..B`, the non-merge commits reachable from B but not A, oldest
+/// first. Anything that is not a range yields `None`.
+pub fn expand_range(repo: &Repo, spec: &str) -> Result<Option<Vec<Id>>> {
+    if repo.resolve(spec).is_ok() {
+        return Ok(None);
+    }
+    let Some((from, to)) = spec.split_once("..") else {
+        return Ok(None);
+    };
+    let from = repo.resolve(if from.is_empty() { "HEAD" } else { from })?;
+    let to = repo.resolve(if to.is_empty() { "HEAD" } else { to })?;
+    let mut ids = Vec::new();
+    for id in crate::rebase::commits_to_replay(repo, &to, &from)? {
+        if repo.read_commit(&id)?.parents.len() < 2 {
+            ids.push(id);
+        }
+    }
+    Ok(Some(ids))
+}
+
 /// Replay or undo `spec` on top of HEAD.
 pub fn pick(
     repo: &Repo,
@@ -402,6 +422,24 @@ mod tests {
         .unwrap();
         let err = pick(&r, Kind::CherryPick, "HEAD", &at(400), &mut Vec::new()).unwrap_err();
         assert!(err.to_string().contains("is a merge"), "{err}");
+    }
+
+    #[test]
+    fn ranges_expand_to_non_merge_commits_oldest_first() {
+        let r = repo("pick-range");
+        commit_files(&r, &[("a.txt", "1\n")], "one", 100);
+        commit_files(&r, &[("a.txt", "2\n")], "two", 110);
+        commit_files(&r, &[("a.txt", "3\n")], "three", 120);
+        let ids = expand_range(&r, "HEAD~2..HEAD").unwrap().unwrap();
+        let names: Vec<String> = ids
+            .iter()
+            .map(|i| r.read_commit(i).unwrap().summary().to_string())
+            .collect();
+        assert_eq!(names, ["two", "three"]);
+        assert_eq!(expand_range(&r, "HEAD").unwrap(), None);
+        assert_eq!(expand_range(&r, "plain-text").unwrap(), None);
+        assert!(expand_range(&r, "HEAD..nope").is_err());
+        assert!(expand_range(&r, "HEAD..HEAD").unwrap().unwrap().is_empty());
     }
 
     #[test]

@@ -65,7 +65,7 @@ fn write_todo(repo: &Repo, todo: &[Id]) -> Result<()> {
 }
 
 /// Commits reachable from `head` but not from `upstream`, oldest first.
-fn commits_to_replay(repo: &Repo, head: &Id, upstream: &Id) -> Result<Vec<Id>> {
+pub(crate) fn commits_to_replay(repo: &Repo, head: &Id, upstream: &Id) -> Result<Vec<Id>> {
     let excluded: HashSet<Id> = history::walk(repo, &[*upstream])?
         .into_iter()
         .map(|(id, _)| id)
