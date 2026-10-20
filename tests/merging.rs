@@ -675,3 +675,28 @@ fn a_conflict_inside_a_range_stops_and_reports_the_rest() {
     vault(&d, &["cherry-pick", "topic"]).ok();
     assert!(d.join("later.txt").exists());
 }
+
+#[test]
+fn branch_lists_by_merge_state() {
+    let d = repo("branch-merged");
+    commit_at(&d, "a.txt", "a\n", "base", "1700000000");
+    vault(&d, &["checkout", "-b", "done"]).ok();
+    commit_at(&d, "d.txt", "d\n", "finished work", "1700000100");
+    vault(&d, &["checkout", "main"]).ok();
+    vault(&d, &["checkout", "-b", "wip"]).ok();
+    commit_at(&d, "w.txt", "w\n", "unfinished", "1700000200");
+    vault(&d, &["checkout", "main"]).ok();
+    vault_at(&d, Some("1700000300"), &["merge", "done"]).ok();
+
+    assert_eq!(vault(&d, &["branch", "--merged"]).ok(), "  done\n* main\n");
+    assert_eq!(vault(&d, &["branch", "--no-merged"]).ok(), "  wip\n");
+    assert_eq!(
+        vault(&d, &["branch", "--no-merged", "wip"]).ok(),
+        "  done\n* main\n"
+    );
+    assert_eq!(vault(&d, &["branch", "--merged", "wip"]).ok(), "  wip\n");
+    assert_eq!(vault(&d, &["branch", "--merged", "--no-merged"]).code, 2);
+    assert!(vault(&d, &["branch", "--merged", "nope"])
+        .fail()
+        .contains("nope"));
+}
