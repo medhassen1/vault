@@ -147,6 +147,13 @@ pub fn print_short(repo: &Repo, out: &mut dyn Write) -> Result<()> {
     Ok(())
 }
 
+/// The short status as a string; convenient for tests and scripts.
+pub fn print_short_string(repo: &Repo) -> String {
+    let mut buf = Vec::new();
+    print_short(repo, &mut buf).expect("writing to memory cannot fail");
+    String::from_utf8_lossy(&buf).into_owned()
+}
+
 pub fn print(repo: &Repo, out: &mut dyn Write) -> Result<()> {
     let st = compute(repo)?;
     match repo.head()? {
