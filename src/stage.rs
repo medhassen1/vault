@@ -8,6 +8,7 @@ use crate::error::{Error, Result};
 use crate::id::Id;
 use crate::index::Index;
 use crate::object::Kind;
+use crate::opstate;
 use crate::repo::Repo;
 use crate::status::head_files;
 use crate::tree;
@@ -109,8 +110,17 @@ pub fn commit(repo: &Repo, opts: &CommitOptions, out: &mut dyn Write) -> Result<
         (true, None) => return Err(Error::invalid("nothing to amend: no commits yet")),
         (false, _) => None,
     };
+    let merge_head = repo.read_state_id(opstate::MERGE_HEAD)?;
+    if merge_head.is_some() && previous.is_some() {
+        return Err(Error::invalid("cannot amend while a merge is in progress"));
+    }
     let message = match &previous {
         Some(old) if opts.message.trim().is_empty() => old.message.trim_end().to_string(),
+        None if merge_head.is_some() && opts.message.trim().is_empty() => repo
+            .read_state(opstate::MERGE_MSG)?
+            .unwrap_or_default()
+            .trim_end()
+            .to_string(),
         _ => opts.message.trim_end().to_string(),
     };
     if message.trim().is_empty() {
@@ -123,13 +133,22 @@ pub fn commit(repo: &Repo, opts: &CommitOptions, out: &mut dyn Write) -> Result<
         refresh_tracked(repo, &mut index)?;
         repo.save_index(&index)?;
     }
+    if index.has_conflicts() {
+        let paths: Vec<&str> = index.conflicts.keys().map(String::as_str).collect();
+        return Err(Error::invalid(format!(
+            "cannot commit with unresolved conflicts in:\n\t{}\n\
+             fix them and `vault add` each path, or give up with `vault merge --abort`",
+            paths.join("\n\t")
+        )));
+    }
     let tree_id = tree::build(&repo.store, &index.files)?;
     let head = repo.head_commit()?;
     let parents: Vec<Id> = match &previous {
         Some(old) => old.parents.clone(),
-        None => head.into_iter().collect(),
+        None => head.into_iter().chain(merge_head).collect(),
     };
     let unchanged = match (head, &previous) {
+        _ if merge_head.is_some() => false,
         (_, Some(_)) => false,
         (Some(p), None) => repo.read_commit(&p)?.tree == tree_id,
         (None, None) => index.files.is_empty(),
@@ -147,6 +166,10 @@ pub fn commit(repo: &Repo, opts: &CommitOptions, out: &mut dyn Write) -> Result<
     };
     let id = commit.write(&repo.store)?;
     repo.advance_head(&id)?;
+    if merge_head.is_some() {
+        repo.clear_state(opstate::MERGE_HEAD)?;
+        repo.clear_state(opstate::MERGE_MSG)?;
+    }
     let label = match repo.head()? {
         crate::refs::Head::Branch(b) => b,
         crate::refs::Head::Detached(_) => "detached HEAD".to_string(),
@@ -387,5 +410,81 @@ mod tests {
         let head = status::head_files(&r).unwrap();
         assert!(head.contains_key("tracked.txt") && !head.contains_key("other.txt"));
         let _ = Change::Added;
+    }
+
+    #[test]
+    fn commit_refuses_unresolved_conflicts() {
+        use crate::index::Conflict;
+        let r = repo("stage-conflict-refusal");
+        put(&r, "f.txt", "base\n");
+        add(&r, &r.root, &args(&["f.txt"])).unwrap();
+        commit_all(&r, "base");
+        let mut index = r.load_index().unwrap();
+        let entry = index.files["f.txt"];
+        index.set_conflict(
+            "f.txt",
+            Conflict {
+                base: Some(entry),
+                ours: Some(entry),
+                theirs: Some(entry),
+            },
+        );
+        r.save_index(&index).unwrap();
+        let opts = CommitOptions {
+            message: "try".into(),
+            all: true,
+            allow_empty: true,
+            time: None,
+            amend: false,
+        };
+        let err = commit(&r, &opts, &mut Vec::new()).unwrap_err().to_string();
+        assert!(err.contains("unresolved conflicts in:\n\tf.txt"), "{err}");
+        // Staging the path resolves it and the commit goes through.
+        add(&r, &r.root, &args(&["f.txt"])).unwrap();
+        commit(&r, &opts, &mut Vec::new()).unwrap();
+    }
+
+    #[test]
+    fn commit_during_a_merge_records_both_parents_and_clears_state() {
+        let r = repo("stage-merge-commit");
+        put(&r, "f.txt", "one\n");
+        add(&r, &r.root, &args(&["f.txt"])).unwrap();
+        let first = commit_all(&r, "first");
+        let other = crate::testutil::raw_commit(&r, &[first], 5, "other side");
+        r.write_state(opstate::MERGE_HEAD, &format!("{other}\n"))
+            .unwrap();
+        r.write_state(opstate::MERGE_MSG, "Merge branch 'other'\n")
+            .unwrap();
+        let opts = CommitOptions {
+            message: String::new(),
+            all: false,
+            allow_empty: false,
+            time: None,
+            amend: false,
+        };
+        let id = commit(&r, &opts, &mut Vec::new()).unwrap();
+        let c = r.read_commit(&id).unwrap();
+        assert_eq!(c.parents, [first, other]);
+        assert_eq!(c.summary(), "Merge branch 'other'");
+        assert!(!r.state_exists(opstate::MERGE_HEAD));
+        assert!(!r.state_exists(opstate::MERGE_MSG));
+    }
+
+    #[test]
+    fn amending_during_a_merge_is_refused() {
+        let r = repo("stage-merge-amend");
+        put(&r, "f.txt", "one\n");
+        add(&r, &r.root, &args(&["f.txt"])).unwrap();
+        let first = commit_all(&r, "first");
+        r.write_state(opstate::MERGE_HEAD, &format!("{first}\n"))
+            .unwrap();
+        let opts = CommitOptions {
+            message: "x".into(),
+            all: false,
+            allow_empty: false,
+            time: None,
+            amend: true,
+        };
+        assert!(commit(&r, &opts, &mut Vec::new()).is_err());
     }
 }
