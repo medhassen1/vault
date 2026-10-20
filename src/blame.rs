@@ -114,11 +114,51 @@ pub fn blame(repo: &Repo, path: &str, rev: &str) -> Result<Vec<BlameLine>> {
         .collect())
 }
 
-/// `blame` output: `1a2b3c4d (Author 2026-10-21 12) line text`.
-pub fn print(repo: &Repo, path: &str, rev: &str, out: &mut dyn Write) -> Result<()> {
-    let rows = blame(repo, path, rev)?;
+/// Parse `-L` ranges: `N` (from line N to the end), `N,M` or `N,+K`.
+pub fn parse_range(text: &str, total: usize) -> Result<(usize, usize)> {
+    let bad = || Error::invalid(format!("{text:?} is not a line range like 3,7 or 3,+5"));
+    let (from, to) = match text.split_once(',') {
+        Some((a, b)) => (a, Some(b)),
+        None => (text, None),
+    };
+    let start: usize = from.trim().parse().map_err(|_| bad())?;
+    let end = match to {
+        None => total,
+        Some(b) => match b.trim().strip_prefix('+') {
+            Some(k) => start + k.parse::<usize>().map_err(|_| bad())?,
+            None => b.trim().parse().map_err(|_| bad())?,
+        },
+    };
+    if start == 0 {
+        return Err(bad());
+    }
+    if start > total {
+        return Err(Error::invalid(format!(
+            "the file has only {total} lines; cannot start at line {start}"
+        )));
+    }
+    if end < start {
+        return Err(bad());
+    }
+    Ok((start, end.min(total)))
+}
+
+/// `blame` output: `1a2b3c4d (Author 2026-10-21 12) line text`. `range`
+/// limits the output to those 1-based, inclusive line numbers.
+pub fn print(
+    repo: &Repo,
+    path: &str,
+    rev: &str,
+    range: Option<&str>,
+    out: &mut dyn Write,
+) -> Result<()> {
+    let mut rows = blame(repo, path, rev)?;
+    if let Some(text) = range {
+        let (start, end) = parse_range(text, rows.len())?;
+        rows = rows[start - 1..end].to_vec();
+    }
     let mut cache: HashMap<Id, (String, String)> = HashMap::new();
-    let width = rows.len().to_string().len();
+    let width = rows.last().map_or(1, |r| r.number).to_string().len();
     let mut name_width = 0;
     for row in &rows {
         if let std::collections::hash_map::Entry::Vacant(slot) = cache.entry(row.commit) {
@@ -232,7 +272,7 @@ mod tests {
     fn output_aligns_names_dates_and_numbers() {
         let r = repo("blame-print");
         let c1 = commit_file(&r, "alpha\nbeta\n", "first", 1_700_000_000);
-        let text = capture(|o| print(&r, "story.txt", "HEAD", o));
+        let text = capture(|o| print(&r, "story.txt", "HEAD", None, o));
         let short = c1.short(8);
         assert_eq!(
             text,
@@ -240,6 +280,37 @@ mod tests {
                 "{short} (Test User 2023-11-14 1) alpha\n{short} (Test User 2023-11-14 2) beta\n"
             )
         );
+    }
+
+    #[test]
+    fn ranges_parse_in_three_spellings_and_reject_nonsense() {
+        assert_eq!(parse_range("3,5", 10).unwrap(), (3, 5));
+        assert_eq!(parse_range("3,+2", 10).unwrap(), (3, 5));
+        assert_eq!(parse_range("8", 10).unwrap(), (8, 10));
+        assert_eq!(parse_range("2,99", 10).unwrap(), (2, 10));
+        for bad in ["0,3", "5,3", "x", "1,y", "1,+z", ""] {
+            assert!(parse_range(bad, 10).is_err(), "{bad:?}");
+        }
+        assert!(parse_range("11", 10)
+            .unwrap_err()
+            .to_string()
+            .contains("only 10 lines"));
+    }
+
+    #[test]
+    fn a_range_prints_only_those_lines_with_their_real_numbers() {
+        let r = repo("blame-range");
+        commit_file(
+            &r,
+            "a\nb\nc\nd\ne\nf\ng\nh\ni\nj\nk\n",
+            "eleven",
+            1_700_000_000,
+        );
+        let text = capture(|o| print(&r, "story.txt", "HEAD", Some("9,+2"), o));
+        let rows: Vec<&str> = text.lines().collect();
+        assert_eq!(rows.len(), 3);
+        assert!(rows[0].ends_with("(Test User 2023-11-14  9) i"), "{text}");
+        assert!(rows[2].ends_with("(Test User 2023-11-14 11) k"), "{text}");
     }
 
     #[test]
