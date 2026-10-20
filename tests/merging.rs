@@ -1,0 +1,157 @@
+mod common;
+
+use common::*;
+
+/// main and topic both edit `story.txt` differently on the same line.
+fn conflicted(name: &str) -> std::path::PathBuf {
+    let d = repo(name);
+    commit_file(&d, "story.txt", "intro\nmiddle\nend\n", "base");
+    vault(&d, &["checkout", "-b", "topic"]).ok();
+    commit_file(&d, "story.txt", "intro\nTOPIC middle\nend\n", "topic edit");
+    vault(&d, &["checkout", "main"]).ok();
+    commit_file(&d, "story.txt", "intro\nMAIN middle\nend\n", "main edit");
+    d
+}
+
+#[test]
+fn clean_merge_creates_a_two_parent_commit() {
+    let d = repo("merge-clean");
+    commit_file(&d, "a.txt", "a\n", "base");
+    vault(&d, &["checkout", "-b", "topic"]).ok();
+    commit_file(&d, "topic.txt", "t\n", "topic work");
+    vault(&d, &["checkout", "main"]).ok();
+    commit_file(&d, "main.txt", "m\n", "main work");
+    let out = vault(&d, &["merge", "topic"]).ok();
+    assert!(out.contains("Merge branch 'topic'"), "{out}");
+    assert!(d.join("topic.txt").exists() && d.join("main.txt").exists());
+    let log = vault(&d, &["log", "--oneline"]).ok();
+    assert!(
+        log.lines()
+            .next()
+            .unwrap()
+            .ends_with("Merge branch 'topic'"),
+        "{log}"
+    );
+    assert_eq!(vault(&d, &["status", "-s"]).ok(), "");
+    let shown = vault(&d, &["cat-file", "-p", "HEAD"]).ok();
+    assert_eq!(
+        shown.matches("\nparent ").count() + shown.starts_with("parent ") as usize,
+        2,
+        "{shown}"
+    );
+}
+
+#[test]
+fn fast_forward_and_up_to_date() {
+    let d = repo("merge-ff");
+    commit_file(&d, "a.txt", "a\n", "base");
+    vault(&d, &["checkout", "-b", "topic"]).ok();
+    commit_file(&d, "b.txt", "b\n", "ahead");
+    vault(&d, &["checkout", "main"]).ok();
+    assert!(vault(&d, &["merge", "topic"]).ok().contains("Fast-forward"));
+    assert!(d.join("b.txt").exists());
+    assert!(vault(&d, &["merge", "topic"])
+        .ok()
+        .contains("Already up to date."));
+    vault(&d, &["checkout", "-b", "again"]).ok();
+    vault(&d, &["checkout", "main"]).ok();
+    let out = vault(&d, &["merge", "--no-ff", "-m", "explicit join", "again"]).ok();
+    assert!(out.contains("Already up to date."), "{out}");
+}
+
+#[test]
+fn conflict_resolve_and_commit_without_a_message() {
+    let d = conflicted("merge-conflict-flow");
+    let res = vault(&d, &["merge", "topic"]);
+    assert_eq!(res.code, 1);
+    assert!(
+        res.stdout
+            .contains("CONFLICT (content): Merge conflict in story.txt"),
+        "{}",
+        res.stdout
+    );
+    assert_eq!(vault(&d, &["status", "-s"]).ok(), "UU story.txt\n");
+    assert_eq!(
+        read(&d, "story.txt"),
+        "intro\n<<<<<<< main\nMAIN middle\n=======\nTOPIC middle\n>>>>>>> topic\nend\n"
+    );
+    let err = vault(&d, &["commit", "-m", "too early"]).fail();
+    assert!(
+        err.contains("unresolved conflicts in:\n\tstory.txt"),
+        "{err}"
+    );
+    let err = vault(&d, &["checkout", "topic"]).fail();
+    assert!(err.contains("unmerged paths"), "{err}");
+
+    write(&d, "story.txt", "intro\nBOTH middles\nend\n");
+    vault(&d, &["add", "story.txt"]).ok();
+    assert_eq!(vault(&d, &["status", "-s"]).ok(), "M  story.txt\n");
+    let out = vault(&d, &["commit"]).ok();
+    assert!(out.contains("Merge branch 'topic'"), "{out}");
+    assert_eq!(vault(&d, &["status", "-s"]).ok(), "");
+    assert!(!d.join(".vault/MERGE_HEAD").exists());
+}
+
+#[test]
+fn merge_continue_completes_a_resolved_merge() {
+    let d = conflicted("merge-continue");
+    vault(&d, &["merge", "topic"]);
+    assert!(vault(&d, &["merge", "--continue"])
+        .fail()
+        .contains("unresolved conflicts"));
+    write(&d, "story.txt", "resolved\n");
+    vault(&d, &["add", "story.txt"]).ok();
+    assert!(vault(&d, &["merge", "--continue"])
+        .ok()
+        .contains("Merge branch 'topic'"));
+    assert!(vault(&d, &["merge", "--continue"])
+        .fail()
+        .contains("no merge in progress"));
+}
+
+#[test]
+fn merge_abort_restores_the_branch() {
+    let d = conflicted("merge-abort");
+    vault(&d, &["merge", "topic"]);
+    assert!(vault(&d, &["merge", "--abort"])
+        .ok()
+        .contains("Merge aborted."));
+    assert_eq!(read(&d, "story.txt"), "intro\nMAIN middle\nend\n");
+    assert_eq!(vault(&d, &["status", "-s"]).ok(), "");
+    assert!(vault(&d, &["merge", "--abort"])
+        .fail()
+        .contains("no merge to abort"));
+}
+
+#[test]
+fn merge_usage_errors() {
+    let d = repo("merge-usage");
+    commit_file(&d, "a.txt", "a\n", "base");
+    assert_eq!(vault(&d, &["merge"]).code, 2);
+    assert_eq!(vault(&d, &["merge", "a", "b"]).code, 2);
+    assert!(vault(&d, &["merge", "nonexistent"])
+        .fail()
+        .contains("nonexistent"));
+}
+
+#[test]
+fn deleting_a_conflicted_path_with_rm_resolves_it() {
+    let d = repo("merge-rm");
+    commit_file(&d, "gone.txt", "base\n", "base");
+    vault(&d, &["checkout", "-b", "topic"]).ok();
+    vault(&d, &["rm", "gone.txt"]).ok();
+    commit_file(&d, "other.txt", "o\n", "topic deletes gone");
+    vault(&d, &["checkout", "main"]).ok();
+    commit_file(&d, "gone.txt", "edited on main\n", "main edits gone");
+    let res = vault(&d, &["merge", "topic"]);
+    assert_eq!(res.code, 1);
+    assert!(
+        res.stdout.contains("CONFLICT (modify/delete)"),
+        "{}",
+        res.stdout
+    );
+    assert_eq!(read(&d, "gone.txt"), "edited on main\n");
+    vault(&d, &["rm", "-f", "gone.txt"]).ok();
+    vault(&d, &["commit"]).ok();
+    assert!(!d.join("gone.txt").exists());
+}
