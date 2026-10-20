@@ -16,3 +16,16 @@ fn file_names_with_spaces_and_unicode() {
     vault(&d, &["reset", "--hard"]).ok();
     assert_eq!(read(&d, "dir with space/naïve café.md"), "unicode\n");
 }
+
+#[test]
+fn empty_files_are_tracked() {
+    let d = repo("empty-file");
+    write(&d, "empty", "");
+    vault(&d, &["add", "empty"]).ok();
+    vault(&d, &["commit", "-m", "empty file"]).ok();
+    fs::remove_file(d.join("empty")).unwrap();
+    assert_eq!(vault(&d, &["status", "-s"]).ok(), " D empty\n");
+    vault(&d, &["restore", "empty"]).ok();
+    assert_eq!(fs::read(d.join("empty")).unwrap().len(), 0);
+    assert_eq!(vault(&d, &["status", "-s"]).ok(), "");
+}
