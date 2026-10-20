@@ -121,6 +121,11 @@ pub fn commit(repo: &Repo, opts: &CommitOptions, out: &mut dyn Write) -> Result<
             .unwrap_or_default()
             .trim_end()
             .to_string(),
+        None if opts.message.trim().is_empty() => repo
+            .read_state(opstate::SQUASH_MSG)?
+            .unwrap_or_default()
+            .trim_end()
+            .to_string(),
         _ => opts.message.trim_end().to_string(),
     };
     if message.trim().is_empty() {
@@ -170,6 +175,7 @@ pub fn commit(repo: &Repo, opts: &CommitOptions, out: &mut dyn Write) -> Result<
         repo.clear_state(opstate::MERGE_HEAD)?;
         repo.clear_state(opstate::MERGE_MSG)?;
     }
+    repo.clear_state(opstate::SQUASH_MSG)?;
     // A manual commit also finishes a stopped cherry-pick or revert.
     repo.clear_state(opstate::CHERRY_PICK_HEAD)?;
     repo.clear_state(opstate::REVERT_HEAD)?;

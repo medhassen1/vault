@@ -178,6 +178,7 @@ pub(crate) fn reset_inner(
     // Moving the branch ends any half-finished merge, cherry-pick or revert;
     // otherwise the next commit would silently pick up the stale state.
     if mode != ResetMode::Soft {
+        repo.clear_state(crate::opstate::SQUASH_MSG)?;
         for marker in [
             crate::opstate::MERGE_HEAD,
             crate::opstate::CHERRY_PICK_HEAD,

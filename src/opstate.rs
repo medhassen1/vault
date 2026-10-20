@@ -10,6 +10,8 @@ use crate::repo::Repo;
 
 pub const MERGE_HEAD: &str = "MERGE_HEAD";
 pub const MERGE_MSG: &str = "MERGE_MSG";
+/// Message prepared by `merge --squash` for the next ordinary commit.
+pub const SQUASH_MSG: &str = "SQUASH_MSG";
 pub const CHERRY_PICK_HEAD: &str = "CHERRY_PICK_HEAD";
 pub const REVERT_HEAD: &str = "REVERT_HEAD";
 pub const REBASE_DIR: &str = "rebase";

@@ -9,7 +9,7 @@ use crate::history;
 use crate::id::Id;
 use crate::merge3::Labels;
 use crate::mergebase::merge_bases;
-use crate::opstate::{MERGE_HEAD, MERGE_MSG};
+use crate::opstate::{MERGE_HEAD, MERGE_MSG, SQUASH_MSG};
 use crate::refs::Head;
 use crate::repo::Repo;
 use crate::stage::{self, CommitOptions};
@@ -27,6 +27,9 @@ pub struct MergeOptions {
     pub ff_only: bool,
     /// Stage the merged result but stop before committing it.
     pub no_commit: bool,
+    /// Stage the combined changes without recording a merge: the next
+    /// `commit` has one parent and a prepared message.
+    pub squash: bool,
     /// Commit message for the merge commit.
     pub message: Option<String>,
     /// Override the commit time (unix seconds).
@@ -40,6 +43,8 @@ pub enum MergeResult {
     Merged(Id),
     /// Merged cleanly and staged; waiting for `commit` (`--no-commit`).
     Staged,
+    /// Changes staged for a single ordinary commit (`--squash`).
+    Squashed,
     /// The merge stopped with these conflicted paths.
     Conflicted(Vec<String>),
 }
@@ -129,7 +134,7 @@ pub fn merge(
         writeln!(out, "Already up to date.")?;
         return Ok(MergeResult::UpToDate);
     }
-    if !opts.no_ff && history::is_ancestor(repo, &head, &theirs)? {
+    if !opts.no_ff && !opts.squash && history::is_ancestor(repo, &head, &theirs)? {
         switch::switch_tree(repo, &theirs)?;
         repo.advance_head(&theirs)?;
         writeln!(out, "Updating {}..{}", head.short(8), theirs.short(8))?;
@@ -163,6 +168,31 @@ pub fn merge(
             "Carried edits across the rename {} -> {}",
             r.from, r.to
         )?;
+    }
+
+    if opts.squash {
+        let mut text = String::from("Squashed commit of the following:\n");
+        for id in crate::rebase::commits_to_replay(repo, &theirs, &head)?
+            .iter()
+            .rev()
+        {
+            let c = repo.read_commit(id)?;
+            text.push_str(&format!("\ncommit {id}\n    {}\n", c.summary()));
+        }
+        repo.write_state(SQUASH_MSG, &text)?;
+        if outcome.conflicts.is_empty() {
+            writeln!(
+                out,
+                "Squash commit -- not updating HEAD; run `vault commit` to record it."
+            )?;
+            return Ok(MergeResult::Squashed);
+        }
+        apply::report_conflicts(&outcome, out)?;
+        writeln!(
+            out,
+            "Automatic squash failed; fix conflicts, `vault add` them and run `vault commit`."
+        )?;
+        return Ok(MergeResult::Conflicted(conflict_paths(&outcome)));
     }
 
     let message = match &opts.message {
@@ -383,6 +413,82 @@ mod tests {
         let id = continue_merge(&r, Some(320), &mut Vec::new()).unwrap();
         assert_eq!(r.read_commit(&id).unwrap().parents, [ours, theirs]);
         assert_eq!(read(&r, "t.txt"), "t adjusted\n");
+    }
+
+    #[test]
+    fn squash_stages_everything_for_one_ordinary_commit() {
+        let r = fork("merge-squash");
+        go(&r, "topic");
+        commit_files(&r, &[("t1.txt", "one\n")], "topic first", 200);
+        commit_files(&r, &[("t2.txt", "two\n")], "topic second", 210);
+        go(&r, "main");
+        let ours = commit_files(&r, &[("m.txt", "m\n")], "main work", 250);
+        let o = MergeOptions {
+            squash: true,
+            ..opts(300)
+        };
+        let res = merge(&r, "topic", &o, &mut Vec::new()).unwrap();
+        assert_eq!(res, MergeResult::Squashed);
+        assert_eq!(r.head_commit().unwrap(), Some(ours));
+        assert!(
+            !r.state_exists(MERGE_HEAD),
+            "a squash records no second parent"
+        );
+        assert_eq!(status::compute(&r).unwrap().staged.len(), 2);
+
+        let opts = CommitOptions {
+            message: String::new(),
+            all: false,
+            allow_empty: false,
+            time: Some(320),
+            amend: false,
+        };
+        let id = stage::commit(&r, &opts, &mut Vec::new()).unwrap();
+        let c = r.read_commit(&id).unwrap();
+        assert_eq!(c.parents, [ours]);
+        assert!(
+            c.message.starts_with("Squashed commit of the following:"),
+            "{}",
+            c.message
+        );
+        assert!(c.message.contains("    topic first") && c.message.contains("    topic second"));
+        assert!(!r.state_exists(crate::opstate::SQUASH_MSG));
+    }
+
+    #[test]
+    fn squashing_a_descendant_does_not_fast_forward() {
+        let r = fork("merge-squash-ff");
+        go(&r, "topic");
+        commit_files(&r, &[("t.txt", "t\n")], "topic work", 200);
+        go(&r, "main");
+        let before = r.head_commit().unwrap();
+        let o = MergeOptions {
+            squash: true,
+            ..opts(300)
+        };
+        assert_eq!(
+            merge(&r, "topic", &o, &mut Vec::new()).unwrap(),
+            MergeResult::Squashed
+        );
+        assert_eq!(r.head_commit().unwrap(), before);
+        assert_eq!(read(&r, "t.txt"), "t\n");
+    }
+
+    #[test]
+    fn squash_conflicts_are_resolved_with_a_plain_commit_and_reset_cleans_up() {
+        let (r, ours, _) = conflicted_repo("merge-squash-conflict");
+        let o = MergeOptions {
+            squash: true,
+            ..opts(300)
+        };
+        let res = merge(&r, "topic", &o, &mut Vec::new()).unwrap();
+        assert_eq!(res, MergeResult::Conflicted(vec!["f.txt".to_string()]));
+        assert!(!r.state_exists(MERGE_HEAD));
+        assert!(r.state_exists(crate::opstate::SQUASH_MSG));
+        switch::reset(&r, switch::ResetMode::Hard, "HEAD", &mut Vec::new()).unwrap();
+        assert!(!r.state_exists(crate::opstate::SQUASH_MSG));
+        assert_eq!(read(&r, "f.txt"), "1\n2\nOURS\n4\n5\n6\n");
+        assert_eq!(r.head_commit().unwrap(), Some(ours));
     }
 
     #[test]
