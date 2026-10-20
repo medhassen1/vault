@@ -24,6 +24,7 @@ pub mod id;
 pub mod ignore;
 pub mod index;
 pub mod inspect;
+pub mod merge;
 pub mod merge3;
 pub mod mergebase;
 pub mod object;
