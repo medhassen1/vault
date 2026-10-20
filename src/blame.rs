@@ -125,7 +125,7 @@ pub fn parse_range(text: &str, total: usize) -> Result<(usize, usize)> {
     let end = match to {
         None => total,
         Some(b) => match b.trim().strip_prefix('+') {
-            Some(k) => start + k.parse::<usize>().map_err(|_| bad())?,
+            Some(k) => (start + k.parse::<usize>().map_err(|_| bad())?).saturating_sub(1),
             None => b.trim().parse().map_err(|_| bad())?,
         },
     };
@@ -285,10 +285,11 @@ mod tests {
     #[test]
     fn ranges_parse_in_three_spellings_and_reject_nonsense() {
         assert_eq!(parse_range("3,5", 10).unwrap(), (3, 5));
-        assert_eq!(parse_range("3,+2", 10).unwrap(), (3, 5));
+        assert_eq!(parse_range("3,+3", 10).unwrap(), (3, 5));
+        assert_eq!(parse_range("4,+1", 10).unwrap(), (4, 4));
         assert_eq!(parse_range("8", 10).unwrap(), (8, 10));
         assert_eq!(parse_range("2,99", 10).unwrap(), (2, 10));
-        for bad in ["0,3", "5,3", "x", "1,y", "1,+z", ""] {
+        for bad in ["0,3", "5,3", "x", "1,y", "1,+z", "2,+0", ""] {
             assert!(parse_range(bad, 10).is_err(), "{bad:?}");
         }
         assert!(parse_range("11", 10)
@@ -308,9 +309,9 @@ mod tests {
         );
         let text = capture(|o| print(&r, "story.txt", "HEAD", Some("9,+2"), o));
         let rows: Vec<&str> = text.lines().collect();
-        assert_eq!(rows.len(), 3);
+        assert_eq!(rows.len(), 2);
         assert!(rows[0].ends_with("(Test User 2023-11-14  9) i"), "{text}");
-        assert!(rows[2].ends_with("(Test User 2023-11-14 11) k"), "{text}");
+        assert!(rows[1].ends_with("(Test User 2023-11-14 10) j"), "{text}");
     }
 
     #[test]
