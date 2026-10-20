@@ -23,6 +23,7 @@ pub mod id;
 pub mod ignore;
 pub mod index;
 pub mod inspect;
+pub mod mergebase;
 pub mod object;
 pub mod refs;
 pub mod repo;
