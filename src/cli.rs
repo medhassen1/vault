@@ -118,7 +118,10 @@ fn dispatch(argv: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
         "cat-file" => cmd_cat_file(rest, cwd, out),
         "hash-object" => {
             let p = parse(rest, &[], &["-w"])?;
-            let file = p.positional.first().ok_or_else(|| usage("hash-object needs a file"))?;
+            let file = p
+                .positional
+                .first()
+                .ok_or_else(|| usage("hash-object needs a file"))?;
             let id = inspect::hash_object(&open(cwd)?, cwd, file, p.flag("-w"))?;
             Ok(writeln!(out, "{id}")?)
         }
@@ -135,9 +138,12 @@ fn dispatch(argv: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
             let target = p.positional.first().map(String::as_str);
             let repo = open(cwd)?;
             match (p.value("-b"), target) {
-                (Some(name), start) => {
-                    Ok(switch::checkout(&repo, start.unwrap_or("HEAD"), Some(name), out)?)
-                }
+                (Some(name), start) => Ok(switch::checkout(
+                    &repo,
+                    start.unwrap_or("HEAD"),
+                    Some(name),
+                    out,
+                )?),
                 (None, Some(t)) => Ok(switch::checkout(&repo, t, None, out)?),
                 (None, None) => Err(usage("checkout needs a branch or revision")),
             }
@@ -166,7 +172,11 @@ fn cmd_init(rest: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
         None => cwd.to_path_buf(),
     };
     let repo = Repo::init(&target)?;
-    Ok(writeln!(out, "Initialized empty vault repository in {}", repo.dir.display())?)
+    Ok(writeln!(
+        out,
+        "Initialized empty vault repository in {}",
+        repo.dir.display()
+    )?)
 }
 
 fn cmd_add(rest: &[String], cwd: &Path) -> Outcome {
@@ -198,14 +208,29 @@ fn cmd_log(rest: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
         Some(n) => Some(n.parse::<usize>().map_err(|_| usage("-n needs a number"))?),
         None => None,
     };
-    let start = p.positional.first().cloned().unwrap_or_else(|| "HEAD".to_string());
-    history::log(&open(cwd)?, &LogOptions { limit, oneline: p.flag("--oneline"), start }, out)?;
+    let start = p
+        .positional
+        .first()
+        .cloned()
+        .unwrap_or_else(|| "HEAD".to_string());
+    history::log(
+        &open(cwd)?,
+        &LogOptions {
+            limit,
+            oneline: p.flag("--oneline"),
+            start,
+        },
+        out,
+    )?;
     Ok(())
 }
 
 fn tree_snapshot(repo: &Repo, spec: &str) -> std::result::Result<Snapshot, Fail> {
     let (_, commit) = repo.resolve_commit(spec)?;
-    Ok(diffview::from_files(&tree::flatten(&repo.store, &commit.tree)?))
+    Ok(diffview::from_files(&tree::flatten(
+        &repo.store,
+        &commit.tree,
+    )?))
 }
 
 fn cmd_diff(rest: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
@@ -213,8 +238,14 @@ fn cmd_diff(rest: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
     let repo = open(cwd)?;
     let mut revs: Vec<String> = Vec::new();
     let mut paths: Vec<String> = p.after_dashes.clone();
+    let has_separator = !p.after_dashes.is_empty();
     for arg in &p.positional {
-        if revs.len() < 2 && p.after_dashes.is_empty() && repo.resolve(arg).is_ok() {
+        // With `--`, everything before it must be a revision. Without it, an
+        // argument is a revision only if it resolves to one.
+        if revs.len() < 2 && (has_separator || repo.resolve(arg).is_ok()) {
+            if has_separator {
+                repo.resolve(arg)?;
+            }
             revs.push(arg.clone());
         } else {
             paths.push(arg.clone());
@@ -235,7 +266,10 @@ fn cmd_diff(rest: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
             diffview::from_files(&status::head_files(&repo)?),
             diffview::from_files(&index.files),
         ),
-        (1, true) => (tree_snapshot(&repo, &revs[0])?, diffview::from_files(&index.files)),
+        (1, true) => (
+            tree_snapshot(&repo, &revs[0])?,
+            diffview::from_files(&index.files),
+        ),
         (1, false) => {
             let old = tree_snapshot(&repo, &revs[0])?;
             let names: Vec<String> = old.keys().chain(index.files.keys()).cloned().collect();
@@ -243,7 +277,10 @@ fn cmd_diff(rest: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
             (old, new)
         }
         (_, true) => return Err(usage("--staged cannot be combined with two revisions")),
-        (_, false) => (tree_snapshot(&repo, &revs[0])?, tree_snapshot(&repo, &revs[1])?),
+        (_, false) => (
+            tree_snapshot(&repo, &revs[0])?,
+            tree_snapshot(&repo, &revs[1])?,
+        ),
     };
     diffview::render(&repo, &old, &new, &filters, 3, out)?;
     Ok(())
@@ -257,7 +294,10 @@ fn cmd_cat_file(rest: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
         (false, false, true) => CatMode::Pretty,
         _ => return Err(usage("cat-file needs exactly one of -t, -s, -p")),
     };
-    let rev = p.positional.first().ok_or_else(|| usage("cat-file needs a revision"))?;
+    let rev = p
+        .positional
+        .first()
+        .ok_or_else(|| usage("cat-file needs a revision"))?;
     Ok(inspect::cat_file(&open(cwd)?, mode, rev, out)?)
 }
 
@@ -279,11 +319,11 @@ fn cmd_branch(rest: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
         [name] => {
             branches::create_branch(&repo, name, "HEAD")?;
             Ok(())
-        },
+        }
         [name, start] => {
             branches::create_branch(&repo, name, start)?;
             Ok(())
-        },
+        }
         _ => Err(usage("branch takes at most a name and a start point")),
     }
 }
@@ -292,7 +332,10 @@ fn cmd_tag(rest: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
     let p = parse(rest, &[], &["-d"])?;
     let repo = open(cwd)?;
     if p.flag("-d") {
-        let name = p.positional.first().ok_or_else(|| usage("tag -d needs a tag name"))?;
+        let name = p
+            .positional
+            .first()
+            .ok_or_else(|| usage("tag -d needs a tag name"))?;
         let id = branches::delete_tag(&repo, name)?;
         return Ok(writeln!(out, "Deleted tag {name} (was {}).", id.short(8))?);
     }
@@ -301,11 +344,11 @@ fn cmd_tag(rest: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
         [name] => {
             branches::create_tag(&repo, name, "HEAD")?;
             Ok(())
-        },
+        }
         [name, rev] => {
             branches::create_tag(&repo, name, rev)?;
             Ok(())
-        },
+        }
         _ => Err(usage("tag takes at most a name and a revision")),
     }
 }
