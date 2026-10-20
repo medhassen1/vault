@@ -15,11 +15,12 @@ _vault() {
 
     if [[ "$cur" == -* ]]; then
         case "${COMP_WORDS[1]}" in
-            merge) COMPREPLY=($(compgen -W "--no-ff --ff-only --no-commit --abort --continue -m" -- "$cur")); return ;;
-            rebase) COMPREPLY=($(compgen -W "--continue --skip --abort" -- "$cur")); return ;;
+            merge) COMPREPLY=($(compgen -W "--no-ff --ff-only --squash --no-commit --abort --continue -m" -- "$cur")); return ;;
+            rebase) COMPREPLY=($(compgen -W "--onto --continue --skip --abort" -- "$cur")); return ;;
             cherry-pick|revert) COMPREPLY=($(compgen -W "--continue --abort --no-commit -n" -- "$cur")); return ;;
-            log) COMPREPLY=($(compgen -W "--oneline --graph --first-parent --merges --no-merges -n" -- "$cur")); return ;;
-            diff) COMPREPLY=($(compgen -W "--staged --cached --stat -M --find-renames" -- "$cur")); return ;;
+            log) COMPREPLY=($(compgen -W "--oneline --graph -p --first-parent --merges --no-merges -n" -- "$cur")); return ;;
+            diff) COMPREPLY=($(compgen -W "--staged --cached --stat --name-only --name-status -M --find-renames" -- "$cur")); return ;;
+            blame) COMPREPLY=($(compgen -W "-L" -- "$cur")); return ;;
             status) COMPREPLY=($(compgen -W "-s -M --renames" -- "$cur")); return ;;
             checkout) COMPREPLY=($(compgen -W "-b --ours --theirs" -- "$cur")); return ;;
             merge-base) COMPREPLY=($(compgen -W "--all --is-ancestor" -- "$cur")); return ;;
