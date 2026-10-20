@@ -41,6 +41,24 @@ vault log --oneline
 Run `make demo` for a scripted tour, or `vault help` for the command list.
 See [`docs/COMMANDS.md`](docs/COMMANDS.md) for every command and option.
 
+## Merging
+
+```bash
+vault checkout -b topic       # work on a branch
+vault commit -am "..."
+vault checkout main
+vault merge topic             # fast-forward, or a merge commit with two parents
+vault log --graph             # see the shape of the history
+```
+
+When both sides edit the same lines the merge stops, marks the file with
+`<<<<<<<` / `=======` / `>>>>>>>`, and `vault status` lists it as unmerged.
+Fix it (or take a side with `vault checkout --theirs <file>`), `vault add`
+it, and `vault commit`; or give up with `vault merge --abort`. Edits follow
+renames, criss-cross histories get a recursive merge base, and `cherry-pick`,
+`revert`, `rebase`, `stash` and `blame` build on the same machinery. Run
+`make demo-merge` for a tour.
+
 ## How it behaves
 
 * `checkout` refuses to overwrite staged changes, locally modified files or
@@ -59,7 +77,7 @@ See [`docs/COMMANDS.md`](docs/COMMANDS.md) for every command and option.
 src/            library modules (see docs/ARCHITECTURE.md) and the CLI
 tests/          end-to-end tests that run the compiled binary
 docs/           format, architecture, command reference, roadmap
-scripts/        demo.sh
+scripts/        demo.sh, demo_merge.sh
 completions/    bash completion
 ```
 
@@ -68,11 +86,12 @@ completions/    bash completion
 ```bash
 make check     # rustfmt, clippy with -D warnings, all tests
 make demo      # build a release binary and run scripts/demo.sh
+make demo-merge  # the same for merging, rebasing, stashing and blame
 ```
 
 ## Status
 
-Day 1 of a five-day build: the complete local workflow. Merging, packfiles
+Day 2 of a five-day build: the complete local workflow plus merging. Packfiles
 and remotes are planned in [`docs/ROADMAP.md`](docs/ROADMAP.md).
 
 ## Licence
