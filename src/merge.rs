@@ -492,6 +492,48 @@ mod tests {
     }
 
     #[test]
+    fn custom_messages_and_non_branch_names_shape_the_merge_message() {
+        let r = fork("merge-messages");
+        go(&r, "topic");
+        commit_files(&r, &[("t.txt", "t\n")], "topic work", 200);
+        r.write_ref("refs/tags/v1", &r.head_commit().unwrap().unwrap())
+            .unwrap();
+        go(&r, "main");
+        commit_files(&r, &[("m.txt", "m\n")], "main work", 250);
+        let MergeResult::Merged(id) = merge(&r, "v1", &opts(300), &mut Vec::new()).unwrap() else {
+            panic!("expected a merge commit");
+        };
+        assert_eq!(r.read_commit(&id).unwrap().summary(), "Merge commit 'v1'");
+
+        go(&r, "topic");
+        commit_files(&r, &[("t2.txt", "t2\n")], "more topic", 310);
+        go(&r, "main");
+        let custom = MergeOptions {
+            message: Some("Bring in the second batch".into()),
+            ..opts(320)
+        };
+        let MergeResult::Merged(id) = merge(&r, "topic", &custom, &mut Vec::new()).unwrap() else {
+            panic!("expected a merge commit");
+        };
+        assert_eq!(
+            r.read_commit(&id).unwrap().summary(),
+            "Bring in the second batch"
+        );
+    }
+
+    #[test]
+    fn merging_into_a_detached_head_labels_conflicts_with_head() {
+        let (r, ours, _) = conflicted_repo("merge-detached");
+        r.set_head_detached(&ours).unwrap();
+        merge(&r, "topic", &opts(300), &mut Vec::new()).unwrap();
+        assert!(
+            read(&r, "f.txt").contains("<<<<<<< HEAD\n"),
+            "{}",
+            read(&r, "f.txt")
+        );
+    }
+
+    #[test]
     fn independent_changes_make_a_clean_merge_commit() {
         let r = fork("merge-clean");
         go(&r, "topic");
