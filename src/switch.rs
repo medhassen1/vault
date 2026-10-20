@@ -82,6 +82,7 @@ pub fn checkout(
     create: Option<&str>,
     out: &mut dyn Write,
 ) -> Result<()> {
+    repo.ensure_no_operation()?;
     if let Some(name) = create {
         check_ref_name(name)?;
         let full = format!("refs/heads/{name}");
@@ -136,7 +137,24 @@ pub enum ResetMode {
     Hard,
 }
 
+/// `reset` as the user runs it: not allowed in the middle of a rebase, which
+/// owns the branch pointer until it finishes or is aborted.
 pub fn reset(repo: &Repo, mode: ResetMode, spec: &str, out: &mut dyn Write) -> Result<()> {
+    if repo.operation_in_progress() == Some("rebase") {
+        return Err(Error::invalid(
+            "a rebase is in progress; finish it or run `vault rebase --abort` first",
+        ));
+    }
+    reset_inner(repo, mode, spec, out)
+}
+
+/// The reset itself, for callers (abort, stash) that manage operation state.
+pub(crate) fn reset_inner(
+    repo: &Repo,
+    mode: ResetMode,
+    spec: &str,
+    out: &mut dyn Write,
+) -> Result<()> {
     let id = repo.resolve(spec)?;
     let commit = repo.read_commit(&id)?;
     let to = commit_files(repo, &id)?;
@@ -157,6 +175,20 @@ pub fn reset(repo: &Repo, mode: ResetMode, spec: &str, out: &mut dyn Write) -> R
         repo.save_index(&crate::index::Index::from_files(to))?;
     }
     repo.advance_head(&id)?;
+    // Moving the branch ends any half-finished merge, cherry-pick or revert;
+    // otherwise the next commit would silently pick up the stale state.
+    if mode != ResetMode::Soft {
+        for marker in [
+            crate::opstate::MERGE_HEAD,
+            crate::opstate::CHERRY_PICK_HEAD,
+            crate::opstate::REVERT_HEAD,
+        ] {
+            if repo.state_exists(marker) {
+                repo.clear_state(marker)?;
+                repo.clear_state(crate::opstate::MERGE_MSG)?;
+            }
+        }
+    }
     if mode == ResetMode::Hard {
         writeln!(out, "HEAD is now at {} {}", id.short(8), commit.summary())?;
     }
@@ -350,5 +382,46 @@ mod tests {
         let err = checkout(&r, "other", None, &mut Vec::new()).unwrap_err();
         assert!(err.to_string().contains("unmerged paths"), "{err}");
         assert_eq!(r.head_commit().unwrap(), Some(first));
+    }
+
+    #[test]
+    fn reset_ends_a_pending_merge_so_the_next_commit_is_ordinary() {
+        let r = repo("switch-reset-merge");
+        put(&r, "f.txt", "x\n");
+        let first = commit(&r, "first");
+        r.write_state(crate::opstate::MERGE_HEAD, &format!("{first}\n"))
+            .unwrap();
+        r.write_state(crate::opstate::MERGE_MSG, "Merge branch 'x'\n")
+            .unwrap();
+        reset(&r, ResetMode::Hard, "HEAD", &mut Vec::new()).unwrap();
+        assert!(!r.state_exists(crate::opstate::MERGE_HEAD));
+        assert!(!r.state_exists(crate::opstate::MERGE_MSG));
+        // A soft reset leaves the merge alone: it only moves the branch.
+        r.write_state(crate::opstate::MERGE_HEAD, &format!("{first}\n"))
+            .unwrap();
+        reset(&r, ResetMode::Soft, "HEAD", &mut Vec::new()).unwrap();
+        assert!(r.state_exists(crate::opstate::MERGE_HEAD));
+    }
+
+    #[test]
+    fn checkout_and_reset_respect_operations_in_progress() {
+        let r = repo("switch-operations");
+        put(&r, "f.txt", "x\n");
+        let first = commit(&r, "first");
+        branches::create_branch(&r, "other", "HEAD").unwrap();
+        r.write_state(crate::opstate::CHERRY_PICK_HEAD, &format!("{first}\n"))
+            .unwrap();
+        let err = checkout(&r, "other", None, &mut Vec::new()).unwrap_err();
+        assert!(
+            err.to_string().contains("cherry-pick is in progress"),
+            "{err}"
+        );
+        r.clear_state(crate::opstate::CHERRY_PICK_HEAD).unwrap();
+
+        std::fs::create_dir(r.dir.join(crate::opstate::REBASE_DIR)).unwrap();
+        let err = reset(&r, ResetMode::Hard, "HEAD", &mut Vec::new()).unwrap_err();
+        assert!(err.to_string().contains("rebase --abort"), "{err}");
+        // The internal variant used by abort is not blocked.
+        reset_inner(&r, ResetMode::Hard, "HEAD", &mut Vec::new()).unwrap();
     }
 }

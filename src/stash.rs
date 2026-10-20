@@ -113,7 +113,7 @@ pub fn push(
     let mut stack = read_stack(repo)?;
     stack.insert(0, id);
     write_stack(repo, &stack)?;
-    switch::reset(repo, ResetMode::Hard, "HEAD", &mut Vec::new())?;
+    switch::reset_inner(repo, ResetMode::Hard, "HEAD", &mut Vec::new())?;
     writeln!(out, "Saved working directory and index state {text}")?;
     Ok(Some(id))
 }

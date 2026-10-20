@@ -217,7 +217,7 @@ pub fn restore_head(repo: &Repo, out: &mut dyn Write) -> Result<()> {
             worktree::remove_file(repo, path)?;
         }
     }
-    switch::reset(repo, switch::ResetMode::Hard, "HEAD", out)
+    switch::reset_inner(repo, switch::ResetMode::Hard, "HEAD", out)
 }
 
 /// Used by tests and by cherry-pick/rebase to describe an outcome briefly.

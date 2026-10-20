@@ -256,7 +256,7 @@ pub fn abort_rebase(repo: &Repo, out: &mut dyn Write) -> Result<()> {
     } else {
         repo.set_head_branch(name.trim())?;
     }
-    switch::reset(
+    switch::reset_inner(
         repo,
         switch::ResetMode::Hard,
         &orig.to_hex(),
