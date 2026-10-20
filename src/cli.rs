@@ -51,8 +51,8 @@ Everyday commands:
   blame <file> [rev]              show which commit last changed each line
   stash [push [-m msg]|list|pop [n]|apply [n]|drop [n]|clear]
                                   shelve local changes
-  cherry-pick [-n] <rev>          apply the change a commit made onto HEAD
-  revert [-n] <rev>               add a commit that undoes another
+  cherry-pick [-n] <rev|A..B>     apply the change a commit (or range) made onto HEAD
+  revert [-n] <rev|A..B>          add commit(s) that undo others
   (both accept --continue / --abort after a conflict)
   tag [name [rev]]                list or create tags (-d name deletes)
   config [key [value]]            read or write configuration (--list)

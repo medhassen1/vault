@@ -71,10 +71,35 @@ pub fn cmd_pick(kind: Kind, rest: &[String], cwd: &Path, out: &mut dyn Write) ->
         no_commit: p.flag("--no-commit") || p.flag("-n"),
         time: None,
     };
-    match pick::pick(&repo, kind, rev, &opts, out)? {
-        PickResult::Conflicted(_) => Err(Fail::Stopped),
-        _ => Ok(()),
+    let Some(mut ids) = pick::expand_range(&repo, rev)? else {
+        return match pick::pick(&repo, kind, rev, &opts, out)? {
+            PickResult::Conflicted(_) => Err(Fail::Stopped),
+            _ => Ok(()),
+        };
+    };
+    if opts.no_commit {
+        return Err(usage("--no-commit cannot be combined with a range"));
     }
+    if kind == Kind::Revert {
+        ids.reverse(); // undo the newest change first
+    }
+    if ids.is_empty() {
+        writeln!(out, "Nothing to {} in {rev}.", kind.name())?;
+    }
+    for (n, id) in ids.iter().enumerate() {
+        if let PickResult::Conflicted(_) = pick::pick(&repo, kind, &id.to_hex(), &opts, out)? {
+            let left = ids.len() - n - 1;
+            if left > 0 {
+                writeln!(
+                    out,
+                    "{left} more commit{} of {rev} were not applied.",
+                    if left == 1 { "" } else { "s" }
+                )?;
+            }
+            return Err(Fail::Stopped);
+        }
+    }
+    Ok(())
 }
 
 pub fn cmd_stash(rest: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
