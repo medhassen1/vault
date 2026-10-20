@@ -808,3 +808,44 @@ fn log_patch_follows_each_commit_with_its_diff() {
     assert!(one.contains("--- a/a.txt") && one.contains("+two"), "{one}");
     assert!(!one.contains("first"), "{one}");
 }
+
+#[test]
+fn merge_accepts_a_custom_message_and_tags() {
+    let d = repo("merge-message-cli");
+    commit_at(&d, "a.txt", "a\n", "base", "1700000000");
+    vault(&d, &["checkout", "-b", "topic"]).ok();
+    commit_at(&d, "t.txt", "t\n", "topic", "1700000100");
+    vault(&d, &["tag", "release"]).ok();
+    vault(&d, &["checkout", "main"]).ok();
+    commit_at(&d, "m.txt", "m\n", "main", "1700000200");
+    let out = vault_at(
+        &d,
+        Some("1700000300"),
+        &["merge", "-m", "Ship the release", "release"],
+    )
+    .ok();
+    assert!(out.contains("Ship the release"), "{out}");
+    let log = vault(&d, &["log", "--oneline", "-n", "1"]).ok();
+    assert!(log.contains("Ship the release"), "{log}");
+}
+
+#[test]
+fn rebase_works_on_a_detached_head() {
+    let d = repo("rebase-detached");
+    commit_at(&d, "a.txt", "a\n", "base", "1700000000");
+    vault(&d, &["checkout", "-b", "side"]).ok();
+    commit_at(&d, "s.txt", "s\n", "side work", "1700000100");
+    vault(&d, &["checkout", "main"]).ok();
+    commit_at(&d, "m.txt", "m\n", "main work", "1700000200");
+    vault(&d, &["checkout", "side"]).ok();
+    let tip = vault(&d, &["log", "--oneline", "-n", "1"]).ok();
+    let id = tip.split_whitespace().next().unwrap().to_string();
+    vault(&d, &["checkout", &id]).ok();
+    let out = vault_at(&d, Some("1700000300"), &["rebase", "main"]).ok();
+    assert!(
+        out.contains("Successfully rebased; HEAD is now at"),
+        "{out}"
+    );
+    assert!(d.join("m.txt").exists() && d.join("s.txt").exists());
+    assert!(vault(&d, &["branch"]).ok().contains("(HEAD detached at"));
+}
