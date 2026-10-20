@@ -250,4 +250,54 @@ mod tests {
         assert_eq!(who(&rows), [c, c]);
         assert_eq!(rows[1].text, "b");
     }
+
+    #[test]
+    fn random_histories_blame_each_line_to_the_commit_that_first_wrote_it() {
+        for seed in 1..=6u64 {
+            let r = repo(&format!("blame-random-{seed}"));
+            let mut state = seed * 2_654_435_761 | 1;
+            let mut rnd = move |n: u64| {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                state % n
+            };
+            let mut lines: Vec<String> = Vec::new();
+            let mut counter = 0;
+            let mut origin: std::collections::HashMap<String, Id> =
+                std::collections::HashMap::new();
+            for step in 0..25 {
+                // Every new line has text that never occurred before, so the
+                // commit that introduced it is unambiguous.
+                for _ in 0..1 + rnd(3) {
+                    let at = rnd(lines.len() as u64 + 1) as usize;
+                    match rnd(3) {
+                        0 if !lines.is_empty() => {
+                            lines.remove(at.min(lines.len() - 1));
+                        }
+                        1 if !lines.is_empty() => {
+                            counter += 1;
+                            let i = at.min(lines.len() - 1);
+                            lines[i] = format!("text {counter}");
+                        }
+                        _ => {
+                            counter += 1;
+                            lines.insert(at, format!("text {counter}"));
+                        }
+                    }
+                }
+                let body: String = lines.iter().map(|l| format!("{l}\n")).collect();
+                let id = commit_file(&r, &body, &format!("step {step}"), 100 + step);
+                for l in &lines {
+                    origin.entry(l.clone()).or_insert(id);
+                }
+            }
+            let rows = blame(&r, "story.txt", "HEAD").unwrap();
+            assert_eq!(rows.len(), lines.len(), "seed {seed}");
+            for (row, text) in rows.iter().zip(&lines) {
+                assert_eq!(&row.text, text, "seed {seed}");
+                assert_eq!(row.commit, origin[text], "seed {seed}, line {text:?}");
+            }
+        }
+    }
 }
