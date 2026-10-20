@@ -788,3 +788,23 @@ fn diff_can_list_only_names_or_statuses() {
     );
     assert_eq!(vault(&d, &["diff", "HEAD", "HEAD", "--name-only"]).ok(), "");
 }
+
+#[test]
+fn log_patch_follows_each_commit_with_its_diff() {
+    let d = repo("log-patch");
+    commit_at(&d, "a.txt", "one\n", "first", "1700000000");
+    commit_at(&d, "a.txt", "one\ntwo\n", "second", "1700000100");
+    let out = vault(&d, &["log", "-p"]).ok();
+    let second = out.find("second").unwrap();
+    let first = out.find("first").unwrap();
+    assert!(second < first, "{out}");
+    assert!(out.contains("+two"), "{out}");
+    assert!(
+        out.contains("new file mode") && out.contains("+one"),
+        "the root commit shows its files:\n{out}"
+    );
+    let one = vault(&d, &["log", "--oneline", "--patch", "-n", "1"]).ok();
+    assert!(one.lines().next().unwrap().ends_with("second"), "{one}");
+    assert!(one.contains("--- a/a.txt") && one.contains("+two"), "{one}");
+    assert!(!one.contains("first"), "{one}");
+}
