@@ -29,3 +29,20 @@ fn empty_files_are_tracked() {
     assert_eq!(fs::read(d.join("empty")).unwrap().len(), 0);
     assert_eq!(vault(&d, &["status", "-s"]).ok(), "");
 }
+
+#[test]
+fn nested_branch_names() {
+    let d = repo("nested-branches");
+    commit_file(&d, "f", "1\n", "c1");
+    vault(&d, &["branch", "feature/login"]).ok();
+    vault(&d, &["branch", "feature/signup", "HEAD"]).ok();
+    assert_eq!(vault(&d, &["branch"]).ok(), "  feature/login\n  feature/signup\n* main\n");
+    vault(&d, &["checkout", "feature/login"]).ok();
+    assert!(vault(&d, &["status"]).ok().starts_with("On branch feature/login"));
+    vault(&d, &["checkout", "main"]).ok();
+    vault(&d, &["branch", "-d", "feature/login"]).ok();
+    vault(&d, &["branch", "-d", "feature/signup"]).ok();
+    assert!(!d.join(".vault/refs/heads/feature").exists(), "namespace directory removed");
+    assert!(vault(&d, &["branch", "bad..name"]).fail().contains("invalid name"));
+    assert!(vault(&d, &["branch", "-x"]).code == 2);
+}
