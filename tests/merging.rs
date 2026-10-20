@@ -502,3 +502,46 @@ fn checkout_ours_and_theirs_resolve_whole_files() {
         .fail()
         .contains("at least one conflicted path"));
 }
+
+#[test]
+fn log_filters_follow_the_shape_of_merges() {
+    let d = repo("log-filters");
+    commit_at(&d, "a.txt", "a\n", "base", "1700000000");
+    vault(&d, &["checkout", "-b", "topic"]).ok();
+    commit_at(&d, "t.txt", "t\n", "topic work", "1700000100");
+    vault(&d, &["checkout", "main"]).ok();
+    commit_at(&d, "m.txt", "m\n", "main work", "1700000200");
+    vault_at(&d, Some("1700000300"), &["merge", "topic"]).ok();
+
+    let subjects = |args: &[&str]| -> Vec<String> {
+        vault(&d, args)
+            .ok()
+            .lines()
+            .map(|l| l.split_once(' ').unwrap().1.replace("(HEAD -> main) ", ""))
+            .collect()
+    };
+    assert_eq!(subjects(&["log", "--oneline"]).len(), 4);
+    assert_eq!(
+        subjects(&["log", "--oneline", "--first-parent"]),
+        ["Merge branch 'topic'", "main work", "base"]
+    );
+    assert_eq!(
+        subjects(&["log", "--oneline", "--merges"]),
+        ["Merge branch 'topic'"]
+    );
+    assert_eq!(
+        subjects(&["log", "--oneline", "--no-merges"]),
+        ["main work", "(topic) topic work", "base"]
+    );
+
+    let full = vault(&d, &["log", "-n", "1"]).ok();
+    let merge_line = full
+        .lines()
+        .find(|l| l.starts_with("Merge: "))
+        .expect("a Merge: line");
+    assert_eq!(merge_line.split_whitespace().count(), 3, "{full}");
+    assert!(!vault(&d, &["log", "-n", "1", "HEAD~1"])
+        .ok()
+        .contains("Merge:"));
+    assert!(vault(&d, &["show"]).ok().contains("Merge: "));
+}
