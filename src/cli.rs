@@ -31,7 +31,7 @@ Everyday commands:
   commit -m <msg> [-a] [--amend]  record the staged snapshot
   log [--oneline] [--graph] [-n N] [rev]
                                   show history
-  diff [--staged] [--stat] [rev [rev] | A..B | A...B] [-- path...]
+  diff [--staged] [--stat] [-M] [rev [rev] | A..B | A...B] [-- path...]
                                   show changes as unified diffs
   show [rev]                      show a commit, tree or blob
   branch [name [start]]           list or create branches (-d/-D name deletes)
@@ -351,7 +351,11 @@ fn range_ends(repo: &Repo, arg: &str) -> std::result::Result<Option<(String, Str
 }
 
 fn cmd_diff(rest: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
-    let p = parse(rest, &[], &["--staged", "--cached", "--stat"])?;
+    let p = parse(
+        rest,
+        &[],
+        &["--staged", "--cached", "--stat", "-M", "--find-renames"],
+    )?;
     let repo = open(cwd)?;
     let mut revs: Vec<String> = Vec::new();
     let mut paths: Vec<String> = p.after_dashes.clone();
@@ -408,6 +412,8 @@ fn cmd_diff(rest: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
     };
     if p.flag("--stat") {
         diffview::render_stat(&repo, &old, &new, &filters, out)?;
+    } else if p.flag("-M") || p.flag("--find-renames") {
+        diffview::render_with_renames(&repo, &old, &new, &filters, 3, out)?;
     } else {
         diffview::render(&repo, &old, &new, &filters, 3, out)?;
     }

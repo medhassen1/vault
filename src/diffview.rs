@@ -7,6 +7,7 @@ use crate::diff;
 use crate::error::Result;
 use crate::id::Id;
 use crate::object::Kind;
+use crate::rename::{self, Rename};
 use crate::repo::Repo;
 use crate::tree::{FileMap, Mode};
 use crate::worktree;
@@ -108,6 +109,71 @@ pub fn render(
             },
         );
         out.write_all(diff::unified(&a_name, &b_name, &text(ob), &text(nb), context).as_bytes())?;
+    }
+    Ok(files)
+}
+
+/// Blob ids of every snapshot entry (hashing working-tree files as needed).
+fn file_map(repo: &Repo, snap: &Snapshot) -> Result<FileMap> {
+    let mut files = FileMap::new();
+    for (path, (mode, src)) in snap {
+        let id = match src {
+            Source::Blob(id) => *id,
+            Source::Work => worktree::hash_file(repo, path)?.1,
+        };
+        files.insert(path.clone(), (*mode, id));
+    }
+    Ok(files)
+}
+
+fn render_rename(
+    repo: &Repo,
+    r: &Rename,
+    old: &Snapshot,
+    new: &Snapshot,
+    context: usize,
+    out: &mut dyn Write,
+) -> Result<()> {
+    writeln!(out, "diff --vault a/{} b/{}", r.from, r.to)?;
+    writeln!(out, "similarity index {}%", r.similarity)?;
+    writeln!(out, "rename from {}\nrename to {}", r.from, r.to)?;
+    let (o, n) = (&old[&r.from], &new[&r.to]);
+    let (ob, nb) = (bytes(repo, &r.from, &o.1)?, bytes(repo, &r.to, &n.1)?);
+    if ob == nb || ob.contains(&0) || nb.contains(&0) {
+        return Ok(());
+    }
+    let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+    let (a_name, b_name) = (format!("a/{}", r.from), format!("b/{}", r.to));
+    out.write_all(diff::unified(&a_name, &b_name, &text(&ob), &text(&nb), context).as_bytes())?;
+    Ok(())
+}
+
+/// Like [`render`], but a deleted file and an added file that look alike
+/// are shown as one rename (with the edits, if any). Returns the number of
+/// files that differ.
+pub fn render_with_renames(
+    repo: &Repo,
+    old: &Snapshot,
+    new: &Snapshot,
+    filters: &[String],
+    context: usize,
+    out: &mut dyn Write,
+) -> Result<usize> {
+    let renames: Vec<Rename> =
+        rename::detect(&repo.store, &file_map(repo, old)?, &file_map(repo, new)?)?
+            .into_iter()
+            .filter(|r| selected(&r.from, filters) || selected(&r.to, filters))
+            .collect();
+    let mut old_rest = old.clone();
+    let mut new_rest = new.clone();
+    for r in &renames {
+        old_rest.remove(&r.from);
+        new_rest.remove(&r.to);
+    }
+    let mut files = render(repo, &old_rest, &new_rest, filters, context, out)?;
+    for r in &renames {
+        render_rename(repo, r, old, new, context, out)?;
+        files += 1;
     }
     Ok(files)
 }
