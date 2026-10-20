@@ -32,7 +32,7 @@ fn rm_and_mv_workflow() {
     assert!(d.join("dir/b.txt").exists());
     assert_eq!(
         vault(&d, &["status", "-s"]).ok(),
-        "D  a.txt\nD  dir/b.txt\nD  dir/c.txt\nA  dir/a.txt\n?? dir/b.txt\n"
+        "D  a.txt\nA  dir/a.txt\nD  dir/b.txt\nD  dir/c.txt\n?? dir/b.txt\n"
     );
     vault(&d, &["commit", "-m", "reshuffle"]).ok();
     assert!(vault(&d, &["mv", "ghost", "x"])
