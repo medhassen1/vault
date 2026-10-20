@@ -623,4 +623,31 @@ mod tests {
             .unwrap()
             .contains("No commits to replay"));
     }
+
+    #[test]
+    fn an_untracked_file_in_the_way_of_a_later_commit_is_never_overwritten() {
+        let r = conflicting("rebase-clobber");
+        let orig = r.head_commit().unwrap();
+        rebase(&r, "main", &at(300), &mut Vec::new()).unwrap();
+        // While stopped on the first commit, the user creates a file that the
+        // second commit (which adds g.txt) is about to introduce.
+        put(&r, "f.txt", "1\nRESOLVED\n3\n");
+        put(&r, "g.txt", "precious\n");
+        stage::add(&r, &r.root, &["f.txt".to_string()]).unwrap();
+        let err = continue_rebase(&r, &at(310), &mut Vec::new()).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("untracked files would be overwritten"),
+            "{err}"
+        );
+        assert_eq!(read(&r, "g.txt"), "precious\n");
+        assert_eq!(r.operation_in_progress(), Some("rebase"));
+        abort_rebase(&r, &mut Vec::new()).unwrap();
+        assert_eq!(r.head_commit().unwrap(), orig);
+        assert_eq!(
+            read(&r, "g.txt"),
+            "after\n",
+            "the tracked file is restored by the abort"
+        );
+    }
 }
