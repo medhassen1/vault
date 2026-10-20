@@ -245,3 +245,39 @@ fn pick_usage_errors() {
         .fail()
         .contains("no cherry-pick or revert"));
 }
+
+#[test]
+fn log_graph_draws_a_merge() {
+    let d = repo("graph-cli");
+    commit_file(&d, "a.txt", "a\n", "base");
+    vault(&d, &["checkout", "-b", "topic"]).ok();
+    commit_file(&d, "t.txt", "t\n", "topic work");
+    vault(&d, &["checkout", "main"]).ok();
+    commit_file(&d, "m.txt", "m\n", "main work");
+    vault(&d, &["merge", "topic"]).ok();
+    let out = vault(&d, &["log", "--graph"]).ok();
+    let rows: Vec<&str> = out.lines().collect();
+    assert_eq!(rows.len(), 6, "{out}");
+    assert!(
+        rows[0].starts_with("* ")
+            && rows[0].contains("(HEAD -> main)")
+            && rows[0].contains("Merge branch 'topic'"),
+        "{out}"
+    );
+    assert_eq!(rows[1], "|\\");
+    assert!(
+        rows[2].starts_with("| * ") && rows[2].contains("topic"),
+        "{out}"
+    );
+    assert!(
+        rows[3].starts_with("* | ") && rows[3].contains("main work"),
+        "{out}"
+    );
+    assert_eq!(rows[4], "|/");
+    assert!(
+        rows[5].starts_with("* ") && rows[5].ends_with("base"),
+        "{out}"
+    );
+    let limited = vault(&d, &["log", "--graph", "-n", "2"]).ok();
+    assert_eq!(limited.lines().count(), 3, "{limited}");
+}
