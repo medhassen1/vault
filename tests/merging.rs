@@ -731,3 +731,35 @@ fn at_commit(d: &std::path::Path) -> String {
     vault_at(d, Some("1700000300"), &["commit"]).ok();
     vault(d, &["cat-file", "-p", "HEAD"]).ok()
 }
+
+#[test]
+fn blame_can_be_limited_to_a_line_range() {
+    let d = repo("blame-range-cli");
+    commit_at(
+        &d,
+        "poem.txt",
+        "one\ntwo\nthree\nfour\nfive\n",
+        "poem",
+        "1700000000",
+    );
+    let out = vault(&d, &["blame", "-L", "2,3", "poem.txt"]).ok();
+    let rows: Vec<&str> = out.lines().collect();
+    assert_eq!(rows.len(), 2, "{out}");
+    assert!(
+        rows[0].ends_with(" 2) two") && rows[1].ends_with(" 3) three"),
+        "{out}"
+    );
+    assert_eq!(
+        vault(&d, &["blame", "-L", "4,+1", "poem.txt"])
+            .ok()
+            .lines()
+            .count(),
+        1
+    );
+    assert!(vault(&d, &["blame", "-L", "9", "poem.txt"])
+        .fail()
+        .contains("only 5 lines"));
+    assert!(vault(&d, &["blame", "-L", "x", "poem.txt"])
+        .fail()
+        .contains("not a line range"));
+}
