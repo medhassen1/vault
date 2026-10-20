@@ -11,7 +11,10 @@ fn file_names_with_spaces_and_unicode() {
     vault(&d, &["add", "."]).ok();
     vault(&d, &["commit", "-m", "odd names"]).ok();
     let listing = vault(&d, &["ls-tree", "-r", "HEAD"]).ok();
-    assert!(listing.contains("\tmy file.txt\n") && listing.contains("\tdir with space/naïve café.md\n"), "{listing}");
+    assert!(
+        listing.contains("\tmy file.txt\n") && listing.contains("\tdir with space/naïve café.md\n"),
+        "{listing}"
+    );
     fs::remove_dir_all(d.join("dir with space")).unwrap();
     vault(&d, &["reset", "--hard"]).ok();
     assert_eq!(read(&d, "dir with space/naïve café.md"), "unicode\n");
@@ -36,14 +39,24 @@ fn nested_branch_names() {
     commit_file(&d, "f", "1\n", "c1");
     vault(&d, &["branch", "feature/login"]).ok();
     vault(&d, &["branch", "feature/signup", "HEAD"]).ok();
-    assert_eq!(vault(&d, &["branch"]).ok(), "  feature/login\n  feature/signup\n* main\n");
+    assert_eq!(
+        vault(&d, &["branch"]).ok(),
+        "  feature/login\n  feature/signup\n* main\n"
+    );
     vault(&d, &["checkout", "feature/login"]).ok();
-    assert!(vault(&d, &["status"]).ok().starts_with("On branch feature/login"));
+    assert!(vault(&d, &["status"])
+        .ok()
+        .starts_with("On branch feature/login"));
     vault(&d, &["checkout", "main"]).ok();
     vault(&d, &["branch", "-d", "feature/login"]).ok();
     vault(&d, &["branch", "-d", "feature/signup"]).ok();
-    assert!(!d.join(".vault/refs/heads/feature").exists(), "namespace directory removed");
-    assert!(vault(&d, &["branch", "bad..name"]).fail().contains("invalid name"));
+    assert!(
+        !d.join(".vault/refs/heads/feature").exists(),
+        "namespace directory removed"
+    );
+    assert!(vault(&d, &["branch", "bad..name"])
+        .fail()
+        .contains("invalid name"));
     assert!(vault(&d, &["branch", "-x"]).code == 2);
 }
 
@@ -51,14 +64,21 @@ fn nested_branch_names() {
 fn many_files_and_directories() {
     let d = repo("many");
     for i in 0..300 {
-        write(&d, &format!("dir{}/sub{}/file{i}.txt", i % 7, i % 3), &format!("content {i}\n").repeat(5));
+        write(
+            &d,
+            &format!("dir{}/sub{}/file{i}.txt", i % 7, i % 3),
+            &format!("content {i}\n").repeat(5),
+        );
     }
     vault(&d, &["add", "."]).ok();
     vault(&d, &["commit", "-m", "bulk"]).ok();
     assert_eq!(vault(&d, &["ls-files"]).ok().lines().count(), 300);
     assert_eq!(vault(&d, &["status", "-s"]).ok(), "");
     write(&d, "dir3/sub0/file3.txt", "changed\n");
-    assert_eq!(vault(&d, &["status", "-s"]).ok(), " M dir3/sub0/file3.txt\n");
+    assert_eq!(
+        vault(&d, &["status", "-s"]).ok(),
+        " M dir3/sub0/file3.txt\n"
+    );
     vault(&d, &["commit", "-am", "tweak"]).ok();
     let diff = vault(&d, &["diff", "HEAD~1", "HEAD", "--stat"]).ok();
     assert!(diff.contains("1 file changed"), "{diff}");
@@ -94,7 +114,10 @@ fn ignored_directory_patterns_apply_at_depth() {
     write(&d, "web/cache.tmp", "x");
     write(&d, "web/app.js", "x");
     vault(&d, &["add", "."]).ok();
-    assert_eq!(vault(&d, &["ls-files"]).ok(), ".vaultignore\nweb/app.js\nweb/dist/keep.js\n");
+    assert_eq!(
+        vault(&d, &["ls-files"]).ok(),
+        ".vaultignore\nweb/app.js\nweb/dist/keep.js\n"
+    );
 }
 
 #[test]
@@ -130,7 +153,16 @@ fn log_follows_history_after_reset_and_branch_switch() {
     vault(&d, &["branch", "tip"]).ok();
     vault(&d, &["reset", "--hard", "HEAD~2"]).ok();
     assert_eq!(vault(&d, &["log", "--oneline"]).ok().lines().count(), 2);
-    assert_eq!(vault(&d, &["log", "--oneline", "tip"]).ok().lines().count(), 4);
-    assert_eq!(vault(&d, &["log", "--oneline", "-n", "3", "tip"]).ok().lines().count(), 3);
+    assert_eq!(
+        vault(&d, &["log", "--oneline", "tip"]).ok().lines().count(),
+        4
+    );
+    assert_eq!(
+        vault(&d, &["log", "--oneline", "-n", "3", "tip"])
+            .ok()
+            .lines()
+            .count(),
+        3
+    );
     assert!(vault(&d, &["log", "-n", "many"]).code == 2);
 }
