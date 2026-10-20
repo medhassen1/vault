@@ -16,6 +16,7 @@ pub mod compress;
 pub mod diff;
 pub mod diffview;
 pub mod error;
+pub mod fileops;
 pub mod hex;
 pub mod history;
 pub mod id;
