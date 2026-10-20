@@ -145,3 +145,23 @@ fn abbreviated_ids_resolve() {
     assert!(shown.contains("c1") && shown.contains("+1"), "{shown}");
     assert!(vault(&d, &["show", "abc"]).fail().contains("not found"));
 }
+
+#[test]
+fn amend_rewrites_the_tip_only() {
+    let d = repo("amend");
+    commit_file(&d, "f", "1\n", "first");
+    commit_file(&d, "f", "2\n", "second");
+    write(&d, "g", "extra\n");
+    vault(&d, &["add", "g"]).ok();
+    let out = vault(&d, &["commit", "--amend", "-m", "second (fixed)"]).ok();
+    assert!(out.contains("(amend)"), "{out}");
+    let log = vault(&d, &["log", "--oneline"]).ok();
+    assert_eq!(log.lines().count(), 2, "{log}");
+    assert!(
+        log.contains("second (fixed)") && !log.contains(") second\n"),
+        "{log}"
+    );
+    assert!(vault(&d, &["ls-files"]).ok().contains("g"));
+    let kept = vault(&d, &["commit", "--amend"]).ok();
+    assert!(kept.contains("second (fixed)"), "{kept}");
+}
