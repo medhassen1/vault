@@ -27,3 +27,18 @@ pub fn capture<F: FnOnce(&mut dyn std::io::Write) -> crate::Result<()>>(f: F) ->
     f(&mut buf).unwrap();
     String::from_utf8(buf).unwrap()
 }
+
+/// Write a commit with the given parents over an empty tree, without touching
+/// HEAD. Handy for building arbitrary history graphs.
+pub fn raw_commit(r: &Repo, parents: &[crate::id::Id], time: i64, msg: &str) -> crate::id::Id {
+    let tree = crate::tree::build(&r.store, &crate::tree::FileMap::new()).unwrap();
+    crate::commit::Commit {
+        tree,
+        parents: parents.to_vec(),
+        author: "Test User <test@example.com>".into(),
+        time,
+        message: format!("{msg}\n"),
+    }
+    .write(&r.store)
+    .unwrap()
+}
