@@ -10,6 +10,7 @@
 
 pub mod apply;
 pub mod args;
+pub mod blame;
 pub mod branches;
 pub mod cli;
 pub mod cli_ops;
