@@ -42,7 +42,8 @@ Everyday commands:
   merge-base --is-ancestor <a> <b>  exit 0 if a is an ancestor of b
   reset [--soft|--mixed|--hard] [rev]
                                   move the current branch
-  merge [--no-ff] [-m msg] <rev>  join another line of history into this one
+  merge [--no-ff|--ff-only] [--no-commit] [-m msg] <rev>
+                                  join another line of history into this one
   merge (--continue | --abort)    finish or give up a merge that stopped
   rebase <upstream>               replay this branch on top of another commit
   rebase (--continue|--skip|--abort)

@@ -23,6 +23,10 @@ use crate::worktree;
 pub struct MergeOptions {
     /// Create a merge commit even when a fast-forward is possible.
     pub no_ff: bool,
+    /// Refuse to create a merge commit; only fast-forwards are allowed.
+    pub ff_only: bool,
+    /// Stage the merged result but stop before committing it.
+    pub no_commit: bool,
     /// Commit message for the merge commit.
     pub message: Option<String>,
     /// Override the commit time (unix seconds).
@@ -34,6 +38,8 @@ pub enum MergeResult {
     UpToDate,
     FastForward(Id),
     Merged(Id),
+    /// Merged cleanly and staged; waiting for `commit` (`--no-commit`).
+    Staged,
     /// The merge stopped with these conflicted paths.
     Conflicted(Vec<String>),
 }
@@ -131,6 +137,11 @@ pub fn merge(
         return Ok(MergeResult::FastForward(theirs));
     }
 
+    if opts.ff_only {
+        return Err(Error::invalid(
+            "not possible to fast-forward: the histories have diverged",
+        ));
+    }
     let base = base_files(repo, &head, &theirs)?;
     let current = head_files(repo)?;
     let labels_ours = current_label(repo)?;
@@ -161,6 +172,13 @@ pub fn merge(
     repo.write_state(MERGE_HEAD, &format!("{theirs}\n"))?;
     if outcome.conflicts.is_empty() {
         repo.write_state(MERGE_MSG, &format!("{message}\n"))?;
+        if opts.no_commit {
+            writeln!(
+                out,
+                "Automatic merge went well; stopped before committing as requested."
+            )?;
+            return Ok(MergeResult::Staged);
+        }
         let id = finish(repo, opts.time, out)?;
         return Ok(MergeResult::Merged(id));
     }
@@ -315,6 +333,56 @@ mod tests {
             panic!("expected a merge commit");
         };
         assert_eq!(r.read_commit(&id).unwrap().parents, [base, tip]);
+    }
+
+    #[test]
+    fn ff_only_refuses_diverged_history_but_allows_fast_forwards() {
+        let r = fork("merge-ffonly");
+        go(&r, "topic");
+        commit_files(&r, &[("new.txt", "n\n")], "topic work", 200);
+        go(&r, "main");
+        let only = MergeOptions {
+            ff_only: true,
+            ..opts(300)
+        };
+        let res = merge(&r, "topic", &only, &mut Vec::new()).unwrap();
+        assert!(matches!(res, MergeResult::FastForward(_)));
+        go(&r, "topic");
+        commit_files(&r, &[("more.txt", "m\n")], "diverge topic", 310);
+        go(&r, "main");
+        commit_files(&r, &[("main.txt", "m\n")], "diverge main", 320);
+        let err = merge(&r, "topic", &only, &mut Vec::new()).unwrap_err();
+        assert!(
+            err.to_string().contains("not possible to fast-forward"),
+            "{err}"
+        );
+        assert!(!r.state_exists(MERGE_HEAD));
+    }
+
+    #[test]
+    fn no_commit_stages_the_result_and_waits() {
+        let r = fork("merge-nocommit");
+        go(&r, "topic");
+        let theirs = commit_files(&r, &[("t.txt", "t\n")], "topic work", 200);
+        go(&r, "main");
+        let ours = commit_files(&r, &[("m.txt", "m\n")], "main work", 250);
+        let o = MergeOptions {
+            no_commit: true,
+            ..opts(300)
+        };
+        let res = merge(&r, "topic", &o, &mut Vec::new()).unwrap();
+        assert_eq!(res, MergeResult::Staged);
+        assert_eq!(r.head_commit().unwrap(), Some(ours));
+        assert!(r.state_exists(MERGE_HEAD));
+        assert_eq!(read(&r, "t.txt"), "t\n");
+        let st = status::compute(&r).unwrap();
+        assert_eq!(st.staged.len(), 1);
+        // The user may still adjust the result before concluding.
+        put(&r, "t.txt", "t adjusted\n");
+        stage::add(&r, &r.root, &["t.txt".to_string()]).unwrap();
+        let id = continue_merge(&r, Some(320), &mut Vec::new()).unwrap();
+        assert_eq!(r.read_commit(&id).unwrap().parents, [ours, theirs]);
+        assert_eq!(read(&r, "t.txt"), "t adjusted\n");
     }
 
     #[test]

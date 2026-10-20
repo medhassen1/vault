@@ -11,7 +11,17 @@ use crate::rebase::{self, RebaseOptions, RebaseResult};
 use crate::stash::{self, Applied};
 
 pub fn cmd_merge(rest: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
-    let p = parse(rest, &["-m"], &["--no-ff", "--abort", "--continue"])?;
+    let p = parse(
+        rest,
+        &["-m"],
+        &[
+            "--no-ff",
+            "--ff-only",
+            "--no-commit",
+            "--abort",
+            "--continue",
+        ],
+    )?;
     let repo = open(cwd)?;
     if p.flag("--abort") {
         merge::abort(&repo, out)?;
@@ -27,6 +37,8 @@ pub fn cmd_merge(rest: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
     };
     let opts = MergeOptions {
         no_ff: p.flag("--no-ff"),
+        ff_only: p.flag("--ff-only"),
+        no_commit: p.flag("--no-commit"),
         message: p.value("-m").map(str::to_string),
         time: None,
     };
