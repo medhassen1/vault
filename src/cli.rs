@@ -31,7 +31,8 @@ Everyday commands:
   commit -m <msg> [-a] [--amend]  record the staged snapshot
   log [--oneline] [--graph] [--first-parent] [--merges|--no-merges] [-n N] [rev]
                                   show history
-  diff [--staged] [--stat] [-M] [rev [rev] | A..B | A...B] [-- path...]
+  diff [--staged] [--stat|--name-only|--name-status] [-M] [rev [rev] | A..B | A...B]
+       [-- path...]
                                   show changes as unified diffs
   show [rev]                      show a commit, tree or blob
   branch [name [start]]           list or create branches (-d/-D name deletes)
@@ -404,7 +405,15 @@ fn cmd_diff(rest: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
     let p = parse(
         rest,
         &[],
-        &["--staged", "--cached", "--stat", "-M", "--find-renames"],
+        &[
+            "--staged",
+            "--cached",
+            "--stat",
+            "-M",
+            "--find-renames",
+            "--name-only",
+            "--name-status",
+        ],
     )?;
     let repo = open(cwd)?;
     let mut revs: Vec<String> = Vec::new();
@@ -460,7 +469,15 @@ fn cmd_diff(rest: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
             tree_snapshot(&repo, &revs[1])?,
         ),
     };
-    if p.flag("--stat") {
+    if p.flag("--name-only") || p.flag("--name-status") {
+        for (letter, path) in diffview::changed_files(&repo, &old, &new, &filters)? {
+            if p.flag("--name-status") {
+                writeln!(out, "{letter}\t{path}")?;
+            } else {
+                writeln!(out, "{path}")?;
+            }
+        }
+    } else if p.flag("--stat") {
         diffview::render_stat(&repo, &old, &new, &filters, out)?;
     } else if p.flag("-M") || p.flag("--find-renames") {
         diffview::render_with_renames(&repo, &old, &new, &filters, 3, out)?;
