@@ -42,3 +42,47 @@ pub fn raw_commit(r: &Repo, parents: &[crate::id::Id], time: i64, msg: &str) -> 
     .write(&r.store)
     .unwrap()
 }
+
+/// A random history graph: commit `i` has 0..=2 parents chosen among earlier
+/// commits and a strictly increasing time. Returns the ids in creation order
+/// and, for each, the indexes of its parents.
+pub fn random_dag(r: &Repo, seed: u64, size: usize) -> (Vec<crate::id::Id>, Vec<Vec<usize>>) {
+    let mut state = seed | 1;
+    let mut next = move |n: u64| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state % n
+    };
+    let mut ids: Vec<crate::id::Id> = Vec::new();
+    let mut parents: Vec<Vec<usize>> = Vec::new();
+    for i in 0..size {
+        let mut ps: Vec<usize> = Vec::new();
+        if i > 0 {
+            let count = match next(10) {
+                0 => 0,
+                1..=6 => 1,
+                _ => 2,
+            };
+            for _ in 0..count {
+                let p = if next(2) == 0 {
+                    i - 1
+                } else {
+                    next(i as u64) as usize
+                };
+                if !ps.contains(&p) {
+                    ps.push(p);
+                }
+            }
+        }
+        let parent_ids: Vec<crate::id::Id> = ps.iter().map(|&p| ids[p]).collect();
+        ids.push(raw_commit(
+            r,
+            &parent_ids,
+            1000 + i as i64,
+            &format!("c{i}"),
+        ));
+        parents.push(ps);
+    }
+    (ids, parents)
+}
