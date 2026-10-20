@@ -155,3 +155,93 @@ fn deleting_a_conflicted_path_with_rm_resolves_it() {
     vault(&d, &["commit"]).ok();
     assert!(!d.join("gone.txt").exists());
 }
+
+/// topic has one extra commit that touches `b.txt`; main moved `a.txt`.
+fn picking(name: &str) -> std::path::PathBuf {
+    let d = repo(name);
+    commit_file(&d, "a.txt", "1\n2\n3\n", "base");
+    vault(&d, &["checkout", "-b", "topic"]).ok();
+    commit_file(&d, "b.txt", "from topic\n", "topic: add b");
+    vault(&d, &["checkout", "main"]).ok();
+    commit_file(&d, "a.txt", "ONE\n2\n3\n", "main: edit a");
+    d
+}
+
+#[test]
+fn cherry_pick_copies_one_commit() {
+    let d = picking("pick-cli");
+    let out = vault(&d, &["cherry-pick", "topic"]).ok();
+    assert!(out.contains("topic: add b"), "{out}");
+    assert_eq!(read(&d, "b.txt"), "from topic\n");
+    let log = vault(&d, &["log", "--oneline", "-n", "2"]).ok();
+    assert!(
+        log.contains("topic: add b") && log.contains("main: edit a"),
+        "{log}"
+    );
+    assert!(vault(&d, &["cherry-pick", "topic"])
+        .ok()
+        .contains("already present"));
+}
+
+#[test]
+fn revert_adds_an_undo_commit() {
+    let d = picking("revert-cli");
+    let out = vault(&d, &["revert", "HEAD"]).ok();
+    assert!(out.contains("Revert \"main: edit a\""), "{out}");
+    assert_eq!(read(&d, "a.txt"), "1\n2\n3\n");
+    let msg = vault(&d, &["cat-file", "-p", "HEAD"]).ok();
+    assert!(msg.contains("This reverts commit "), "{msg}");
+}
+
+#[test]
+fn cherry_pick_no_commit_leaves_changes_staged() {
+    let d = picking("pick-nocommit-cli");
+    vault(&d, &["cherry-pick", "-n", "topic"]).ok();
+    assert_eq!(vault(&d, &["status", "-s"]).ok(), "A  b.txt\n");
+}
+
+#[test]
+fn cherry_pick_conflict_continue_and_abort() {
+    let d = repo("pick-conflict-cli");
+    commit_file(&d, "f.txt", "1\n2\n3\n", "base");
+    vault(&d, &["checkout", "-b", "topic"]).ok();
+    commit_file(&d, "f.txt", "1\nTOPIC\n3\n", "topic edit");
+    vault(&d, &["checkout", "main"]).ok();
+    commit_file(&d, "f.txt", "1\nMAIN\n3\n", "main edit");
+
+    let res = vault(&d, &["cherry-pick", "topic"]);
+    assert_eq!(res.code, 1);
+    assert!(
+        res.stdout.contains("cherry-pick --continue"),
+        "{}",
+        res.stdout
+    );
+    assert!(vault(&d, &["merge", "topic"])
+        .fail()
+        .contains("cherry-pick is in progress"));
+    assert!(vault(&d, &["cherry-pick", "--continue"])
+        .fail()
+        .contains("unresolved conflicts"));
+    assert!(vault(&d, &["cherry-pick", "--abort"])
+        .ok()
+        .contains("aborted"));
+    assert_eq!(read(&d, "f.txt"), "1\nMAIN\n3\n");
+
+    vault(&d, &["cherry-pick", "topic"]);
+    write(&d, "f.txt", "1\nRESOLVED\n3\n");
+    vault(&d, &["add", "f.txt"]).ok();
+    assert!(vault(&d, &["cherry-pick", "--continue"])
+        .ok()
+        .contains("topic edit"));
+    assert_eq!(vault(&d, &["status", "-s"]).ok(), "");
+}
+
+#[test]
+fn pick_usage_errors() {
+    let d = picking("pick-usage");
+    assert_eq!(vault(&d, &["cherry-pick"]).code, 2);
+    assert_eq!(vault(&d, &["revert", "a", "b"]).code, 2);
+    assert!(vault(&d, &["revert", "--continue"])
+        .fail()
+        .contains("no cherry-pick or revert"));
+}
