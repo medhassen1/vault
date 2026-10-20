@@ -700,3 +700,34 @@ fn branch_lists_by_merge_state() {
         .fail()
         .contains("nope"));
 }
+
+#[test]
+fn merge_squash_turns_a_branch_into_one_commit() {
+    let d = repo("merge-squash-cli");
+    commit_at(&d, "a.txt", "a\n", "base", "1700000000");
+    vault(&d, &["checkout", "-b", "topic"]).ok();
+    commit_at(&d, "one.txt", "1\n", "topic one", "1700000100");
+    commit_at(&d, "two.txt", "2\n", "topic two", "1700000200");
+    vault(&d, &["checkout", "main"]).ok();
+    let out = vault(&d, &["merge", "--squash", "topic"]).ok();
+    assert!(out.contains("Squash commit -- not updating HEAD"), "{out}");
+    assert_eq!(
+        vault(&d, &["status", "-s"]).ok(),
+        "A  one.txt\nA  two.txt\n"
+    );
+    let msg = at_commit(&d);
+    assert!(msg.contains("Squashed commit of the following:"), "{msg}");
+    let log = vault(&d, &["log", "--oneline", "--graph"]).ok();
+    assert_eq!(
+        log.lines().count(),
+        2,
+        "one new commit on top of base:\n{log}"
+    );
+    assert!(!log.contains('|'), "no merge was recorded:\n{log}");
+}
+
+/// Commit with the prepared message and return that commit's raw text.
+fn at_commit(d: &std::path::Path) -> String {
+    vault_at(d, Some("1700000300"), &["commit"]).ok();
+    vault(d, &["cat-file", "-p", "HEAD"]).ok()
+}
