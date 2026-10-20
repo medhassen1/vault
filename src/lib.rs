@@ -32,6 +32,7 @@ pub mod mergebase;
 pub mod object;
 pub mod opstate;
 pub mod pick;
+pub mod rebase;
 pub mod refs;
 pub mod repo;
 pub mod sha256;
