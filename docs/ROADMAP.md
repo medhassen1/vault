@@ -2,14 +2,16 @@
 
 ## Day 1 - Core objects and the local workflow
 - [x] Repository scaffold, licence, Makefile, rustfmt config
-- [ ] SHA-256, hex helpers, LZ compression
-- [ ] Loose object store: blobs, trees, commits
-- [ ] Index (staging area) and `.vaultignore`
-- [ ] Line diff (Myers) with unified output
-- [ ] Refs: HEAD, branches, tags; revision parsing
-- [ ] Commands: init, add, status, commit, log, diff, show, cat-file,
+- [x] SHA-256, hex helpers, LZ compression
+- [x] Loose object store: blobs, trees, commits
+- [x] Index (staging area) and `.vaultignore`
+- [x] Line diff (Myers) with unified output
+- [x] Refs: HEAD, branches, tags; revision parsing
+- [x] Commands: init, add, status, commit, log, diff, show, cat-file,
       hash-object, ls-tree, branch, checkout, reset, tag, config
-- [ ] Unit tests per module and end-to-end tests of the binary
+- [x] Extras: rm, mv, restore, clean, commit --amend, status -s, diff --stat
+- [x] Documentation, demo script and bash completion
+- [x] Unit tests per module and end-to-end tests of the binary
 
 ## Day 2 - Merging
 - [ ] Merge-base search, three-way merge, conflict markers
