@@ -22,7 +22,7 @@ Everyday commands:
   init [path]                     create an empty repository
   add <path>...                   stage files (use `.` for everything)
   status                          show staged, unstaged and untracked changes
-  commit -m <msg> [-a]            record the staged snapshot
+  commit -m <msg> [-a] [--amend]  record the staged snapshot
   log [--oneline] [-n N] [rev]    show history
   diff [--staged] [rev [rev]] [-- path...]
                                   show changes as unified diffs
@@ -188,8 +188,8 @@ fn cmd_add(rest: &[String], cwd: &Path) -> Outcome {
 }
 
 fn cmd_commit(rest: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
-    let p = parse(rest, &["-m"], &["-a", "--allow-empty"])?;
-    if p.values("-m").is_empty() {
+    let p = parse(rest, &["-m"], &["-a", "--allow-empty", "--amend"])?;
+    if p.values("-m").is_empty() && !p.flag("--amend") {
         return Err(usage("commit needs a message: -m <message>"));
     }
     let opts = CommitOptions {
@@ -197,6 +197,7 @@ fn cmd_commit(rest: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
         all: p.flag("-a"),
         allow_empty: p.flag("--allow-empty"),
         time: None,
+        amend: p.flag("--amend"),
     };
     stage::commit(&open(cwd)?, &opts, out)?;
     Ok(())

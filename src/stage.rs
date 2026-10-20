@@ -188,6 +188,7 @@ mod tests {
             all: false,
             allow_empty: false,
             time: None,
+            amend: false,
         };
         let mut sink = Vec::new();
         commit(r, &opts, &mut sink).unwrap()
@@ -239,6 +240,7 @@ mod tests {
                     all: false,
                     allow_empty: false,
                     time: None,
+                    amend: false,
                 },
                 o,
             )
@@ -263,6 +265,7 @@ mod tests {
             all: false,
             allow_empty: false,
             time: None,
+            amend: false,
         };
         assert!(commit(&r, &opts("nothing staged"), &mut sink).is_err());
         put(&r, "f", "x");
@@ -275,6 +278,7 @@ mod tests {
             all: false,
             allow_empty: true,
             time: None,
+            amend: false,
         };
         assert!(commit(&r, &allow, &mut sink).is_ok());
     }
@@ -293,6 +297,7 @@ mod tests {
             all: false,
             allow_empty: false,
             time: None,
+            amend: false,
         };
         let err = commit(&r, &opts, &mut sink).unwrap_err().to_string();
         assert!(err.contains("author identity unknown"), "{err}");
@@ -373,6 +378,7 @@ mod tests {
             all: true,
             allow_empty: false,
             time: None,
+            amend: false,
         };
         commit(&r, &opts, &mut sink).unwrap();
         let st = status::compute(&r).unwrap();

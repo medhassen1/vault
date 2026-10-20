@@ -172,6 +172,7 @@ mod tests {
             all: false,
             allow_empty: false,
             time: Some(time),
+            amend: false,
         };
         stage::commit(r, &opts, &mut Vec::new()).unwrap()
     }
