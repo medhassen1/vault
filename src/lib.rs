@@ -36,6 +36,7 @@ pub mod refs;
 pub mod repo;
 pub mod sha256;
 pub mod stage;
+pub mod stash;
 pub mod status;
 pub mod store;
 pub mod switch;
