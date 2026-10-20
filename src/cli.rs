@@ -51,7 +51,8 @@ Everyday commands:
                                   replay this branch (or just upstream..HEAD) on top of another commit
   rebase (--continue|--skip|--abort)
                                   resume or give up a stopped rebase
-  blame <file> [rev]              show which commit last changed each line
+  blame [-L start[,end|,+n]] <file> [rev]
+                                  show which commit last changed each line
   stash [push [-m msg]|list|show [n]|pop [n]|apply [n]|drop [n]|clear]
   stash branch <name> [n]         turn a stash entry into a branch
                                   shelve local changes
