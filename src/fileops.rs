@@ -16,7 +16,12 @@ fn tracked_matches(index: &Index, rel: &str) -> Vec<String> {
         return index.files.keys().cloned().collect();
     }
     let prefix = format!("{rel}/");
-    index.files.keys().filter(|k| *k == rel || k.starts_with(&prefix)).cloned().collect()
+    index
+        .files
+        .keys()
+        .filter(|k| *k == rel || k.starts_with(&prefix))
+        .cloned()
+        .collect()
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -29,7 +34,13 @@ pub struct RmOptions {
     pub recursive: bool,
 }
 
-pub fn rm(repo: &Repo, cwd: &Path, paths: &[String], opts: RmOptions, out: &mut dyn Write) -> Result<usize> {
+pub fn rm(
+    repo: &Repo,
+    cwd: &Path,
+    paths: &[String],
+    opts: RmOptions,
+    out: &mut dyn Write,
+) -> Result<usize> {
     if paths.is_empty() {
         return Err(Error::invalid("rm needs at least one path"));
     }
@@ -42,7 +53,9 @@ pub fn rm(repo: &Repo, cwd: &Path, paths: &[String], opts: RmOptions, out: &mut 
             return Err(Error::not_found(format!("tracked path {arg:?}")));
         }
         if (matches.len() > 1 || matches[0] != rel) && !opts.recursive {
-            return Err(Error::invalid(format!("{arg:?} is a directory; use -r to remove it")));
+            return Err(Error::invalid(format!(
+                "{arg:?} is a directory; use -r to remove it"
+            )));
         }
         doomed.extend(matches);
     }
@@ -51,7 +64,9 @@ pub fn rm(repo: &Repo, cwd: &Path, paths: &[String], opts: RmOptions, out: &mut 
             .iter()
             .filter(|p| {
                 repo.root.join(p).is_file()
-                    && index.get(p).is_some_and(|e| worktree::hash_file(repo, p).ok().as_ref() != Some(e))
+                    && index
+                        .get(p)
+                        .is_some_and(|e| worktree::hash_file(repo, p).ok().as_ref() != Some(e))
             })
             .collect();
         if !dirty.is_empty() {
@@ -88,7 +103,11 @@ pub fn mv(repo: &Repo, cwd: &Path, src: &str, dst: &str) -> Result<String> {
     }
     if repo.root.join(&to).is_dir() || to.is_empty() {
         let name = from.rsplit('/').next().unwrap_or(&from);
-        to = if to.is_empty() { name.to_string() } else { format!("{to}/{name}") };
+        to = if to.is_empty() {
+            name.to_string()
+        } else {
+            format!("{to}/{name}")
+        };
     }
     if repo.root.join(&to).exists() || index.get(&to).is_some() {
         return Err(Error::invalid(format!("destination {to:?} already exists")));
@@ -173,7 +192,9 @@ pub struct CleanOptions {
 /// Delete untracked files. Ignored files are never touched.
 pub fn clean(repo: &Repo, opts: CleanOptions, out: &mut dyn Write) -> Result<usize> {
     if !opts.force && !opts.dry_run {
-        return Err(Error::invalid("refusing to clean without -f (or -n for a dry run)"));
+        return Err(Error::invalid(
+            "refusing to clean without -f (or -n for a dry run)",
+        ));
     }
     let ignore = worktree::load_ignore(repo);
     let mut removed = 0;
@@ -208,7 +229,13 @@ mod rm_mv_tests {
         put(&r, "dir/b.txt", "b");
         put(&r, "dir/sub/c.txt", "c");
         stage::add(&r, &r.root, &[".".to_string()]).unwrap();
-        let o = CommitOptions { message: "init".into(), all: false, allow_empty: false, time: Some(1) };
+        let o = CommitOptions {
+            message: "init".into(),
+            all: false,
+            allow_empty: false,
+            time: Some(1),
+            amend: false,
+        };
         stage::commit(&r, &o, &mut Vec::new()).unwrap();
         r
     }
@@ -221,7 +248,17 @@ mod rm_mv_tests {
     fn rm_removes_file_and_index_entry() {
         let r = setup("fileops-rm");
         let mut out = Vec::new();
-        assert_eq!(rm(&r, &r.root, &args(&["a.txt"]), RmOptions::default(), &mut out).unwrap(), 1);
+        assert_eq!(
+            rm(
+                &r,
+                &r.root,
+                &args(&["a.txt"]),
+                RmOptions::default(),
+                &mut out
+            )
+            .unwrap(),
+            1
+        );
         assert_eq!(String::from_utf8(out).unwrap(), "rm 'a.txt'\n");
         assert!(!r.root.join("a.txt").exists());
         assert!(r.load_index().unwrap().get("a.txt").is_none());
@@ -231,10 +268,24 @@ mod rm_mv_tests {
     fn rm_directory_needs_recursive_and_cached_keeps_file() {
         let r = setup("fileops-rm-dir");
         let mut sink = Vec::new();
-        assert!(rm(&r, &r.root, &args(&["dir"]), RmOptions::default(), &mut sink).is_err());
-        let o = RmOptions { recursive: true, cached: true, ..Default::default() };
+        assert!(rm(
+            &r,
+            &r.root,
+            &args(&["dir"]),
+            RmOptions::default(),
+            &mut sink
+        )
+        .is_err());
+        let o = RmOptions {
+            recursive: true,
+            cached: true,
+            ..Default::default()
+        };
         assert_eq!(rm(&r, &r.root, &args(&["dir"]), o, &mut sink).unwrap(), 2);
-        assert!(r.root.join("dir/b.txt").exists(), "--cached keeps the files");
+        assert!(
+            r.root.join("dir/b.txt").exists(),
+            "--cached keeps the files"
+        );
         assert_eq!(r.load_index().unwrap().files.len(), 1);
     }
 
@@ -243,9 +294,19 @@ mod rm_mv_tests {
         let r = setup("fileops-rm-dirty");
         put(&r, "a.txt", "edited");
         let mut sink = Vec::new();
-        let err = rm(&r, &r.root, &args(&["a.txt"]), RmOptions::default(), &mut sink).unwrap_err();
+        let err = rm(
+            &r,
+            &r.root,
+            &args(&["a.txt"]),
+            RmOptions::default(),
+            &mut sink,
+        )
+        .unwrap_err();
         assert!(err.to_string().contains("local modifications"), "{err}");
-        let force = RmOptions { force: true, ..Default::default() };
+        let force = RmOptions {
+            force: true,
+            ..Default::default()
+        };
         assert!(rm(&r, &r.root, &args(&["a.txt"]), force, &mut sink).is_ok());
         assert!(rm(&r, &r.root, &args(&["nothing"]), force, &mut sink).is_err());
         assert!(rm(&r, &r.root, &[], force, &mut sink).is_err());
@@ -254,21 +315,39 @@ mod rm_mv_tests {
     #[test]
     fn mv_renames_and_moves_into_directories() {
         let r = setup("fileops-mv");
-        assert_eq!(mv(&r, &r.root, "a.txt", "renamed.txt").unwrap(), "renamed.txt");
+        assert_eq!(
+            mv(&r, &r.root, "a.txt", "renamed.txt").unwrap(),
+            "renamed.txt"
+        );
         assert_eq!(read(&r, "renamed.txt"), "a");
         assert!(!r.root.join("a.txt").exists());
-        assert_eq!(mv(&r, &r.root, "renamed.txt", "dir").unwrap(), "dir/renamed.txt");
-        assert_eq!(mv(&r, &r.root, "dir/sub/c.txt", "elsewhere/deep/c.txt").unwrap(), "elsewhere/deep/c.txt");
-        assert!(!r.root.join("dir/sub").exists(), "empty source directory pruned");
+        assert_eq!(
+            mv(&r, &r.root, "renamed.txt", "dir").unwrap(),
+            "dir/renamed.txt"
+        );
+        assert_eq!(
+            mv(&r, &r.root, "dir/sub/c.txt", "elsewhere/deep/c.txt").unwrap(),
+            "elsewhere/deep/c.txt"
+        );
+        assert!(
+            !r.root.join("dir/sub").exists(),
+            "empty source directory pruned"
+        );
         let keys: Vec<String> = r.load_index().unwrap().files.keys().cloned().collect();
-        assert_eq!(keys, ["dir/b.txt", "dir/renamed.txt", "elsewhere/deep/c.txt"]);
+        assert_eq!(
+            keys,
+            ["dir/b.txt", "dir/renamed.txt", "elsewhere/deep/c.txt"]
+        );
     }
 
     #[test]
     fn mv_rejects_bad_requests() {
         let r = setup("fileops-mv-bad");
         assert!(mv(&r, &r.root, "missing", "x").is_err());
-        assert!(mv(&r, &r.root, "a.txt", "dir/b.txt").is_err(), "destination exists");
+        assert!(
+            mv(&r, &r.root, "a.txt", "dir/b.txt").is_err(),
+            "destination exists"
+        );
         put(&r, "untracked.txt", "u");
         assert!(mv(&r, &r.root, "untracked.txt", "y").is_err());
     }
@@ -285,7 +364,13 @@ mod restore_tests {
         put(&r, "a.txt", "original");
         put(&r, "dir/b.txt", "bee");
         stage::add(&r, &r.root, &[".".to_string()]).unwrap();
-        let o = CommitOptions { message: "init".into(), all: false, allow_empty: false, time: Some(1) };
+        let o = CommitOptions {
+            message: "init".into(),
+            all: false,
+            allow_empty: false,
+            time: Some(1),
+            amend: false,
+        };
         stage::commit(&r, &o, &mut Vec::new()).unwrap();
         r
     }
@@ -356,8 +441,22 @@ mod clean_tests {
     #[test]
     fn dry_run_lists_without_deleting() {
         let r = setup("clean-dry");
-        let out = capture(|o| clean(&r, CleanOptions { dry_run: true, directories: true, ..Default::default() }, o).map(|_| ()));
-        assert_eq!(out, "Would remove junk.txt\nWould remove newdir/a.txt\nWould remove newdir/b.txt\n");
+        let out = capture(|o| {
+            clean(
+                &r,
+                CleanOptions {
+                    dry_run: true,
+                    directories: true,
+                    ..Default::default()
+                },
+                o,
+            )
+            .map(|_| ())
+        });
+        assert_eq!(
+            out,
+            "Would remove junk.txt\nWould remove newdir/a.txt\nWould remove newdir/b.txt\n"
+        );
         assert!(r.root.join("junk.txt").exists());
     }
 
@@ -365,10 +464,30 @@ mod clean_tests {
     fn force_removes_files_but_not_directories_unless_asked() {
         let r = setup("clean-force");
         let mut sink = Vec::new();
-        assert_eq!(clean(&r, CleanOptions { force: true, ..Default::default() }, &mut sink).unwrap(), 1);
+        assert_eq!(
+            clean(
+                &r,
+                CleanOptions {
+                    force: true,
+                    ..Default::default()
+                },
+                &mut sink
+            )
+            .unwrap(),
+            1
+        );
         assert!(!r.root.join("junk.txt").exists());
         assert!(r.root.join("newdir/a.txt").exists());
-        let n = clean(&r, CleanOptions { force: true, directories: true, ..Default::default() }, &mut sink).unwrap();
+        let n = clean(
+            &r,
+            CleanOptions {
+                force: true,
+                directories: true,
+                ..Default::default()
+            },
+            &mut sink,
+        )
+        .unwrap();
         assert_eq!(n, 2);
         assert!(!r.root.join("newdir").exists());
         assert!(r.root.join("keep.log").exists(), "ignored files survive");

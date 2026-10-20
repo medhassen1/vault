@@ -98,26 +98,41 @@ pub struct CommitOptions {
     pub allow_empty: bool,
     /// Override the commit time (unix seconds); defaults to the clock.
     pub time: Option<i64>,
+    /// Replace the current HEAD commit instead of adding a new one.
+    pub amend: bool,
 }
 
 pub fn commit(repo: &Repo, opts: &CommitOptions, out: &mut dyn Write) -> Result<Id> {
-    let message = opts.message.trim_end();
+    let author = repo.author()?;
+    let previous = match (opts.amend, repo.head_commit()?) {
+        (true, Some(id)) => Some(repo.read_commit(&id)?),
+        (true, None) => return Err(Error::invalid("nothing to amend: no commits yet")),
+        (false, _) => None,
+    };
+    let message = match &previous {
+        Some(old) if opts.message.trim().is_empty() => old.message.trim_end().to_string(),
+        _ => opts.message.trim_end().to_string(),
+    };
     if message.trim().is_empty() {
         return Err(Error::invalid(
             "aborting commit due to empty commit message",
         ));
     }
-    let author = repo.author()?;
     let mut index = repo.load_index()?;
     if opts.all {
         refresh_tracked(repo, &mut index)?;
         repo.save_index(&index)?;
     }
     let tree_id = tree::build(&repo.store, &index.files)?;
-    let parent = repo.head_commit()?;
-    let unchanged = match parent {
-        Some(p) => repo.read_commit(&p)?.tree == tree_id,
-        None => index.files.is_empty(),
+    let head = repo.head_commit()?;
+    let parents: Vec<Id> = match &previous {
+        Some(old) => old.parents.clone(),
+        None => head.into_iter().collect(),
+    };
+    let unchanged = match (head, &previous) {
+        (_, Some(_)) => false,
+        (Some(p), None) => repo.read_commit(&p)?.tree == tree_id,
+        (None, None) => index.files.is_empty(),
     };
     if unchanged && !opts.allow_empty {
         return Err(Error::invalid("nothing to commit, working tree clean"));
@@ -125,7 +140,7 @@ pub fn commit(repo: &Repo, opts: &CommitOptions, out: &mut dyn Write) -> Result<
     let old_files = head_files(repo)?;
     let commit = Commit {
         tree: tree_id,
-        parents: parent.into_iter().collect(),
+        parents: parents.clone(),
         author,
         time: opts.time.unwrap_or_else(|| repo.now()),
         message: format!("{message}\n"),
@@ -136,12 +151,18 @@ pub fn commit(repo: &Repo, opts: &CommitOptions, out: &mut dyn Write) -> Result<
         crate::refs::Head::Branch(b) => b,
         crate::refs::Head::Detached(_) => "detached HEAD".to_string(),
     };
-    let root = if parent.is_none() {
+    let root = if parents.is_empty() {
         " (root-commit)"
     } else {
         ""
     };
-    writeln!(out, "[{label}{root} {}] {}", id.short(8), commit.summary())?;
+    let amended = if previous.is_some() { " (amend)" } else { "" };
+    writeln!(
+        out,
+        "[{label}{root}{amended} {}] {}",
+        id.short(8),
+        commit.summary()
+    )?;
     let changes = crate::status::compare(&old_files, &index.files).len();
     writeln!(
         out,
@@ -275,6 +296,65 @@ mod tests {
         };
         let err = commit(&r, &opts, &mut sink).unwrap_err().to_string();
         assert!(err.contains("author identity unknown"), "{err}");
+    }
+
+    #[test]
+    fn amend_replaces_the_head_commit() {
+        let r = repo("stage-amend");
+        put(&r, "f", "one");
+        add(&r, &r.root, &args(&["f"])).unwrap();
+        let first = commit_all(&r, "first");
+        put(&r, "f", "two");
+        add(&r, &r.root, &args(&["f"])).unwrap();
+        let second = commit_all(&r, "second");
+        put(&r, "g", "extra");
+        add(&r, &r.root, &args(&["g"])).unwrap();
+        let mut out = Vec::new();
+        let opts = CommitOptions {
+            message: "second, improved".into(),
+            all: false,
+            allow_empty: false,
+            time: None,
+            amend: true,
+        };
+        let amended = commit(&r, &opts, &mut out).unwrap();
+        assert!(String::from_utf8(out).unwrap().contains("(amend)"));
+        assert_ne!(amended, second);
+        assert_eq!(r.head_commit().unwrap(), Some(amended));
+        let c = r.read_commit(&amended).unwrap();
+        assert_eq!(c.parents, vec![first], "parent is the original parent");
+        assert_eq!(c.message, "second, improved\n");
+        assert!(status::head_files(&r).unwrap().contains_key("g"));
+    }
+
+    #[test]
+    fn amend_without_message_keeps_the_old_one() {
+        let r = repo("stage-amend-keep");
+        assert!(commit(
+            &r,
+            &CommitOptions {
+                message: String::new(),
+                all: false,
+                allow_empty: false,
+                time: None,
+                amend: true
+            },
+            &mut Vec::new()
+        )
+        .is_err());
+        put(&r, "f", "x");
+        add(&r, &r.root, &args(&["f"])).unwrap();
+        commit_all(&r, "keep this message");
+        let opts = CommitOptions {
+            message: String::new(),
+            all: false,
+            allow_empty: false,
+            time: Some(5),
+            amend: true,
+        };
+        let id = commit(&r, &opts, &mut Vec::new()).unwrap();
+        assert_eq!(r.read_commit(&id).unwrap().message, "keep this message\n");
+        assert_eq!(r.read_commit(&id).unwrap().time, 5);
     }
 
     #[test]
