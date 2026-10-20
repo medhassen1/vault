@@ -156,3 +156,16 @@ pub fn cmd_rebase(rest: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
         _ => Ok(()),
     }
 }
+
+pub fn cmd_blame(rest: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
+    let p = parse(rest, &[], &[])?;
+    let repo = open(cwd)?;
+    let (file, rev) = match p.positional.as_slice() {
+        [file] => (file, "HEAD"),
+        [file, rev] => (file, rev.as_str()),
+        _ => return Err(usage("blame needs a file and optionally a revision")),
+    };
+    let path = crate::worktree::repo_relative(&repo, cwd, file)?;
+    crate::blame::print(&repo, &path, rev, out)?;
+    Ok(())
+}

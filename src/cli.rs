@@ -43,6 +43,7 @@ Everyday commands:
   rebase <upstream>               replay this branch on top of another commit
   rebase (--continue|--skip|--abort)
                                   resume or give up a stopped rebase
+  blame <file> [rev]              show which commit last changed each line
   stash [push [-m msg]|list|pop [n]|apply [n]|drop [n]|clear]
                                   shelve local changes
   cherry-pick [-n] <rev>          apply the change a commit made onto HEAD
@@ -172,6 +173,7 @@ fn dispatch(argv: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
         "commit" => cmd_commit(rest, cwd, out),
         "merge" => cli_ops::cmd_merge(rest, cwd, out),
         "stash" => cli_ops::cmd_stash(rest, cwd, out),
+        "blame" => cli_ops::cmd_blame(rest, cwd, out),
         "rebase" => cli_ops::cmd_rebase(rest, cwd, out),
         "cherry-pick" => cli_ops::cmd_pick(crate::pick::Kind::CherryPick, rest, cwd, out),
         "revert" => cli_ops::cmd_pick(crate::pick::Kind::Revert, rest, cwd, out),
