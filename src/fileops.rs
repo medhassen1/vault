@@ -13,12 +13,18 @@ use crate::worktree;
 /// Tracked paths named by `rel`: the file itself, or everything below it.
 fn tracked_matches(index: &Index, rel: &str) -> Vec<String> {
     if rel.is_empty() {
-        return index.files.keys().cloned().collect();
+        return index
+            .files
+            .keys()
+            .chain(index.conflicts.keys())
+            .cloned()
+            .collect();
     }
     let prefix = format!("{rel}/");
     index
         .files
         .keys()
+        .chain(index.conflicts.keys())
         .filter(|k| *k == rel || k.starts_with(&prefix))
         .cloned()
         .collect()
