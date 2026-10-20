@@ -173,7 +173,7 @@ pub fn cmd_stash(rest: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
 }
 
 pub fn cmd_rebase(rest: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
-    let p = parse(rest, &[], &["--continue", "--abort", "--skip"])?;
+    let p = parse(rest, &["--onto"], &["--continue", "--abort", "--skip"])?;
     let repo = open(cwd)?;
     let opts = RebaseOptions { time: None };
     let result = if p.flag("--abort") {
@@ -183,6 +183,13 @@ pub fn cmd_rebase(rest: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
         rebase::continue_rebase(&repo, &opts, out)?
     } else if p.flag("--skip") {
         rebase::skip_rebase(&repo, &opts, out)?
+    } else if let Some(newbase) = p.value("--onto") {
+        let [upstream] = p.positional.as_slice() else {
+            return Err(usage(
+                "rebase --onto <newbase> needs exactly one upstream revision",
+            ));
+        };
+        rebase::rebase_onto(&repo, newbase, upstream, &opts, out)?
     } else {
         let [upstream] = p.positional.as_slice() else {
             return Err(usage("rebase needs exactly one upstream revision"));

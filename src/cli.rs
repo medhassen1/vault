@@ -47,7 +47,8 @@ Everyday commands:
   merge [--no-ff|--ff-only] [--no-commit] [-m msg] <rev>
                                   join another line of history into this one
   merge (--continue | --abort)    finish or give up a merge that stopped
-  rebase <upstream>               replay this branch on top of another commit
+  rebase [--onto <newbase>] <upstream>
+                                  replay this branch (or just upstream..HEAD) on top of another commit
   rebase (--continue|--skip|--abort)
                                   resume or give up a stopped rebase
   blame <file> [rev]              show which commit last changed each line
