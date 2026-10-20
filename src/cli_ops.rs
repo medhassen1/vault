@@ -169,3 +169,44 @@ pub fn cmd_blame(rest: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
     crate::blame::print(&repo, &path, rev, out)?;
     Ok(())
 }
+
+pub fn cmd_merge_base(rest: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
+    // `--all` is canonicalised to `-a` by the argument parser.
+    let p = parse(rest, &[], &["-a", "--is-ancestor"])?;
+    let repo = open(cwd)?;
+    let [a, b] = p.positional.as_slice() else {
+        return Err(usage("merge-base needs two revisions"));
+    };
+    let (a, b) = (repo.resolve(a)?, repo.resolve(b)?);
+    if p.flag("--is-ancestor") {
+        return if crate::history::is_ancestor(&repo, &a, &b)? {
+            Ok(())
+        } else {
+            Err(Fail::Stopped)
+        };
+    }
+    let bases = crate::mergebase::merge_bases(&repo, &a, &b)?;
+    if bases.is_empty() {
+        return Err(Fail::Stopped);
+    }
+    let shown = if p.flag("-a") {
+        &bases[..]
+    } else {
+        &bases[..1]
+    };
+    for id in shown {
+        writeln!(out, "{id}")?;
+    }
+    Ok(())
+}
+
+/// `checkout --ours|--theirs <path>...`: take one side of a conflict.
+pub fn cmd_take_side(
+    side: crate::resolve::Side,
+    paths: &[String],
+    cwd: &Path,
+    out: &mut dyn Write,
+) -> Outcome {
+    crate::resolve::take_side(&open(cwd)?, cwd, side, paths, out)?;
+    Ok(())
+}

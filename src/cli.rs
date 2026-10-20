@@ -36,6 +36,10 @@ Everyday commands:
   show [rev]                      show a commit, tree or blob
   branch [name [start]]           list or create branches (-d/-D name deletes)
   checkout [-b name] <target>     switch branch or commit
+  checkout (--ours|--theirs) <path>...
+                                  take one side of a merge conflict
+  merge-base [--all] <a> <b>      print the best common ancestor
+  merge-base --is-ancestor <a> <b>  exit 0 if a is an ancestor of b
   reset [--soft|--mixed|--hard] [rev]
                                   move the current branch
   merge [--no-ff] [-m msg] <rev>  join another line of history into this one
@@ -56,7 +60,7 @@ Plumbing:
   cat-file (-t|-s|-p) <rev>       inspect an object
   hash-object [-w] <file>         compute (and optionally store) a blob id
   ls-tree [-r] [rev]              list a tree
-  ls-files                        list staged paths
+  ls-files [-u]                   list staged paths (-u: unmerged stages)
 
   help, version";
 
@@ -200,11 +204,30 @@ fn dispatch(argv: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
             let rev = p.positional.first().map(String::as_str).unwrap_or("HEAD");
             Ok(inspect::ls_tree(&open(cwd)?, rev, p.flag("-r"), out)?)
         }
-        "ls-files" => Ok(inspect::ls_files(&open(cwd)?, out)?),
+        "ls-files" => {
+            let p = parse(rest, &[], &["-u", "--unmerged"])?;
+            if p.flag("-u") || p.flag("--unmerged") {
+                crate::resolve::list_unmerged(&open(cwd)?, out)?;
+                Ok(())
+            } else {
+                Ok(inspect::ls_files(&open(cwd)?, out)?)
+            }
+        }
         "branch" => cmd_branch(rest, cwd, out),
         "tag" => cmd_tag(rest, cwd, out),
+        "merge-base" => cli_ops::cmd_merge_base(rest, cwd, out),
         "checkout" => {
-            let p = parse(rest, &["-b"], &[])?;
+            let p = parse(rest, &["-b"], &["--ours", "--theirs"])?;
+            if p.flag("--ours") || p.flag("--theirs") {
+                let side = if p.flag("--ours") {
+                    crate::resolve::Side::Ours
+                } else {
+                    crate::resolve::Side::Theirs
+                };
+                let mut paths = p.positional.clone();
+                paths.extend(p.after_dashes.clone());
+                return cli_ops::cmd_take_side(side, &paths, cwd, out);
+            }
             let target = p.positional.first().map(String::as_str);
             let repo = open(cwd)?;
             match (p.value("-b"), target) {
