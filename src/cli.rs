@@ -7,6 +7,7 @@ use crate::args::{self, Parsed};
 use crate::branches;
 use crate::diffview::{self, Snapshot};
 use crate::error::Error;
+use crate::fileops;
 use crate::history::{self, LogOptions};
 use crate::inspect::{self, CatMode};
 use crate::repo::Repo;
@@ -21,10 +22,14 @@ pub const USAGE: &str = "usage: vault <command> [options]
 Everyday commands:
   init [path]                     create an empty repository
   add <path>...                   stage files (use `.` for everything)
-  status                          show staged, unstaged and untracked changes
+  status [-s]                     show staged, unstaged and untracked changes
+  rm [-r] [-f] [--cached] <path>...  remove tracked files
+  mv <src> <dst>                  rename or move a tracked file
+  restore [--staged] <path>...    discard working-tree edits or unstage
+  clean (-n|-f) [-d]              delete untracked files
   commit -m <msg> [-a] [--amend]  record the staged snapshot
   log [--oneline] [-n N] [rev]    show history
-  diff [--staged] [rev [rev]] [-- path...]
+  diff [--staged] [--stat] [rev [rev]] [-- path...]
                                   show changes as unified diffs
   show [rev]                      show a commit, tree or blob
   branch [name [start]]           list or create branches (-d/-D name deletes)
@@ -106,7 +111,43 @@ fn dispatch(argv: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
         "version" | "--version" | "-V" => Ok(writeln!(out, "vault {}", env!("CARGO_PKG_VERSION"))?),
         "init" => cmd_init(rest, cwd, out),
         "add" => cmd_add(rest, cwd),
-        "status" => Ok(status::print(&open(cwd)?, out)?),
+        "status" => {
+            let p = parse(rest, &[], &["-s", "--short"])?;
+            let repo = open(cwd)?;
+            if p.flag("-s") || p.flag("--short") {
+                Ok(status::print_short(&repo, out)?)
+            } else {
+                Ok(status::print(&repo, out)?)
+            }
+        }
+        "rm" => cmd_rm(rest, cwd, out),
+        "mv" => {
+            let p = parse(rest, &[], &[])?;
+            match p.positional.as_slice() {
+                [src, dst] => {
+                    let to = fileops::mv(&open(cwd)?, cwd, src, dst)?;
+                    Ok(writeln!(out, "Renamed {src} -> {to}")?)
+                }
+                _ => Err(usage("mv needs a source and a destination")),
+            }
+        }
+        "restore" => {
+            let p = parse(rest, &[], &["--staged", "-S"])?;
+            let mut paths = p.positional;
+            paths.extend(p.after_dashes);
+            fileops::restore(&open(cwd)?, cwd, &paths, p.flag("--staged") || p.flag("-S"))?;
+            Ok(())
+        }
+        "clean" => {
+            let p = parse(rest, &[], &["-f", "-n", "-d"])?;
+            let opts = fileops::CleanOptions {
+                force: p.flag("-f"),
+                dry_run: p.flag("-n"),
+                directories: p.flag("-d"),
+            };
+            fileops::clean(&open(cwd)?, opts, out)?;
+            Ok(())
+        }
         "commit" => cmd_commit(rest, cwd, out),
         "log" => cmd_log(rest, cwd, out),
         "diff" => cmd_diff(rest, cwd, out),
@@ -179,6 +220,19 @@ fn cmd_init(rest: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
     )?)
 }
 
+fn cmd_rm(rest: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
+    let p = parse(rest, &[], &["-r", "-f", "--cached"])?;
+    let opts = fileops::RmOptions {
+        cached: p.flag("--cached"),
+        force: p.flag("-f"),
+        recursive: p.flag("-r"),
+    };
+    let mut paths = p.positional;
+    paths.extend(p.after_dashes);
+    fileops::rm(&open(cwd)?, cwd, &paths, opts, out)?;
+    Ok(())
+}
+
 fn cmd_add(rest: &[String], cwd: &Path) -> Outcome {
     let p = parse(rest, &[], &[])?;
     let mut paths = p.positional;
@@ -235,7 +289,7 @@ fn tree_snapshot(repo: &Repo, spec: &str) -> std::result::Result<Snapshot, Fail>
 }
 
 fn cmd_diff(rest: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
-    let p = parse(rest, &[], &["--staged"])?;
+    let p = parse(rest, &[], &["--staged", "--stat"])?;
     let repo = open(cwd)?;
     let mut revs: Vec<String> = Vec::new();
     let mut paths: Vec<String> = p.after_dashes.clone();
@@ -283,7 +337,11 @@ fn cmd_diff(rest: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
             tree_snapshot(&repo, &revs[1])?,
         ),
     };
-    diffview::render(&repo, &old, &new, &filters, 3, out)?;
+    if p.flag("--stat") {
+        diffview::render_stat(&repo, &old, &new, &filters, out)?;
+    } else {
+        diffview::render(&repo, &old, &new, &filters, 3, out)?;
+    }
     Ok(())
 }
 
