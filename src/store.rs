@@ -43,7 +43,11 @@ impl Store {
         }
         let dir = path.parent().expect("object path has a parent");
         fs::create_dir_all(dir)?;
-        let tmp = dir.join(format!("tmp-{}-{}", std::process::id(), &id.to_hex()[2..10]));
+        let tmp = dir.join(format!(
+            "tmp-{}-{}",
+            std::process::id(),
+            &id.to_hex()[2..10]
+        ));
         let mut f = fs::File::create(&tmp)?;
         f.write_all(&compress::compress(&framed))?;
         f.sync_all()?;
@@ -62,7 +66,10 @@ impl Store {
         let framed = compress::decompress(&stored)
             .map_err(|e| Error::corrupt(format!("object {}: {e}", id.short(12))))?;
         if sha256::digest(&framed) != id.0 {
-            return Err(Error::corrupt(format!("object {} fails its hash check", id.short(12))));
+            return Err(Error::corrupt(format!(
+                "object {} fails its hash check",
+                id.short(12)
+            )));
         }
         object::unframe(&framed)
     }
@@ -109,12 +116,17 @@ impl Store {
             return Err(Error::invalid(format!("not a valid id prefix: {prefix}")));
         }
         let prefix = prefix.to_ascii_lowercase();
-        let matches: Vec<Id> =
-            self.all_ids()?.into_iter().filter(|i| i.to_hex().starts_with(&prefix)).collect();
+        let matches: Vec<Id> = self
+            .all_ids()?
+            .into_iter()
+            .filter(|i| i.to_hex().starts_with(&prefix))
+            .collect();
         match matches.len() {
             0 => Err(Error::not_found(format!("object {prefix}"))),
             1 => Ok(matches[0]),
-            n => Err(Error::invalid(format!("prefix {prefix} is ambiguous ({n} objects)"))),
+            n => Err(Error::invalid(format!(
+                "prefix {prefix} is ambiguous ({n} objects)"
+            ))),
         }
     }
 }
@@ -156,7 +168,9 @@ mod tests {
     #[test]
     fn detects_tampering() {
         let s = Store::new(temp_dir("store-tamper").join("objects"));
-        let id = s.write(Kind::Blob, b"important data, repeated repeated repeated").unwrap();
+        let id = s
+            .write(Kind::Blob, b"important data, repeated repeated repeated")
+            .unwrap();
         let path = s.path_for(&id);
         let mut bytes = fs::read(&path).unwrap();
         let last = bytes.len() - 1;

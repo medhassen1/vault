@@ -29,7 +29,10 @@ fn switch_tree(repo: &Repo, target: &Id) -> Result<()> {
     let to = commit_files(repo, target)?;
     let mut index = repo.load_index()?;
     let paths: BTreeSet<&String> = from.keys().chain(to.keys()).collect();
-    let changed: Vec<&String> = paths.into_iter().filter(|p| from.get(*p) != to.get(*p)).collect();
+    let changed: Vec<&String> = paths
+        .into_iter()
+        .filter(|p| from.get(*p) != to.get(*p))
+        .collect();
 
     let mut conflicts = Vec::new();
     for &p in &changed {
@@ -68,12 +71,19 @@ fn switch_tree(repo: &Repo, target: &Id) -> Result<()> {
     repo.save_index(&index)
 }
 
-pub fn checkout(repo: &Repo, target: &str, create: Option<&str>, out: &mut dyn Write) -> Result<()> {
+pub fn checkout(
+    repo: &Repo,
+    target: &str,
+    create: Option<&str>,
+    out: &mut dyn Write,
+) -> Result<()> {
     if let Some(name) = create {
         check_ref_name(name)?;
         let full = format!("refs/heads/{name}");
         if repo.read_ref(&full)?.is_some() {
-            return Err(Error::invalid(format!("a branch named {name:?} already exists")));
+            return Err(Error::invalid(format!(
+                "a branch named {name:?} already exists"
+            )));
         }
         if target == "HEAD" && repo.head_commit()?.is_none() {
             repo.set_head_branch(name)?;
@@ -103,7 +113,10 @@ pub fn checkout(repo: &Repo, target: &str, create: Option<&str>, out: &mut dyn W
     let commit = repo.read_commit(&id)?;
     switch_tree(repo, &id)?;
     repo.set_head_detached(&id)?;
-    writeln!(out, "Note: switching to '{target}'. You are in 'detached HEAD' state.")?;
+    writeln!(
+        out,
+        "Note: switching to '{target}'. You are in 'detached HEAD' state."
+    )?;
     writeln!(out, "HEAD is now at {} {}", id.short(8), commit.summary())?;
     Ok(())
 }
@@ -128,7 +141,8 @@ pub fn reset(repo: &Repo, mode: ResetMode, spec: &str, out: &mut dyn Write) -> R
             worktree::remove_file(repo, path)?;
         }
         for (path, entry) in &to {
-            let intact = repo.root.join(path).is_file() && worktree::hash_file(repo, path)? == *entry;
+            let intact =
+                repo.root.join(path).is_file() && worktree::hash_file(repo, path)? == *entry;
             if !intact {
                 write_entry(repo, path, entry)?;
             }
@@ -154,7 +168,12 @@ mod tests {
 
     fn commit(r: &Repo, msg: &str) -> Id {
         stage::add(r, &r.root, &[".".to_string()]).unwrap();
-        let opts = CommitOptions { message: msg.into(), all: false, allow_empty: false, time: Some(1) };
+        let opts = CommitOptions {
+            message: msg.into(),
+            all: false,
+            allow_empty: false,
+            time: Some(1),
+        };
         stage::commit(r, &opts, &mut Vec::new()).unwrap()
     }
 
@@ -194,7 +213,10 @@ mod tests {
     fn detached_checkout_by_revision() {
         let r = two_branches("switch-detached");
         let out = co(&r, "HEAD~1").unwrap();
-        assert!(out.contains("detached HEAD") && out.contains("HEAD is now at"), "{out}");
+        assert!(
+            out.contains("detached HEAD") && out.contains("HEAD is now at"),
+            "{out}"
+        );
         assert_eq!(read(&r, "a.txt"), "1");
         assert!(matches!(r.head().unwrap(), Head::Detached(_)));
         assert!(co(&r, "no-such-thing").is_err());
@@ -210,7 +232,10 @@ mod tests {
         assert_eq!(read(&r, "a.txt"), "locally edited");
 
         stage::add(&r, &r.root, &["a.txt".to_string()]).unwrap();
-        assert!(co(&r, "feature").unwrap_err().to_string().contains("staged changes"));
+        assert!(co(&r, "feature")
+            .unwrap_err()
+            .to_string()
+            .contains("staged changes"));
 
         // A file that is the same on both branches may be modified freely.
         let r = two_branches("switch-unrelated");
@@ -226,7 +251,10 @@ mod tests {
         co(&r, "feature").unwrap();
         put(&r, "dir/b.txt", "my own file");
         let err = co(&r, "main").unwrap_err().to_string();
-        assert!(err.contains("dir/b.txt (untracked file in the way)"), "{err}");
+        assert!(
+            err.contains("dir/b.txt (untracked file in the way)"),
+            "{err}"
+        );
         assert_eq!(read(&r, "dir/b.txt"), "my own file");
     }
 
@@ -266,7 +294,11 @@ mod tests {
         reset(&r, ResetMode::Mixed, "HEAD", &mut Vec::new()).unwrap();
         let st = status::compute(&r).unwrap();
         assert!(st.staged.is_empty());
-        assert_eq!(st.unstaged.len(), 1, "a.txt modified, relative to the index");
+        assert_eq!(
+            st.unstaged.len(),
+            1,
+            "a.txt modified, relative to the index"
+        );
         assert_eq!(st.untracked, ["dir/"]);
 
         put(&r, "scratch.txt", "keep me");

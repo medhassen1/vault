@@ -62,7 +62,9 @@ mod tests {
     fn messages_are_readable() {
         assert_eq!(Error::invalid("bad name").to_string(), "bad name");
         assert_eq!(Error::not_found("main").to_string(), "not found: main");
-        assert!(Error::corrupt("x").to_string().starts_with("corrupt repository"));
+        assert!(Error::corrupt("x")
+            .to_string()
+            .starts_with("corrupt repository"));
         let io = Error::from(io::Error::other("disk"));
         assert_eq!(io.to_string(), "io error: disk");
     }

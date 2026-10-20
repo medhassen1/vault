@@ -34,7 +34,11 @@ pub fn check_path(rel: &str) -> Result<()> {
 /// empty for the root), as sorted repo-relative paths. Symlinks are skipped.
 pub fn walk(repo: &Repo, ignore: &Ignore, start: &str) -> Result<Vec<String>> {
     let mut out = Vec::new();
-    let base = if start.is_empty() { repo.root.clone() } else { repo.root.join(start) };
+    let base = if start.is_empty() {
+        repo.root.clone()
+    } else {
+        repo.root.join(start)
+    };
     walk_dir(&base, start, ignore, &mut out)?;
     out.sort();
     Ok(out)
@@ -47,7 +51,11 @@ fn walk_dir(dir: &Path, rel: &str, ignore: &Ignore, out: &mut Vec<String>) -> Re
             .file_name()
             .into_string()
             .map_err(|n| Error::invalid(format!("file name is not utf-8: {n:?}")))?;
-        let path = if rel.is_empty() { name } else { format!("{rel}/{name}") };
+        let path = if rel.is_empty() {
+            name
+        } else {
+            format!("{rel}/{name}")
+        };
         let ty = entry.file_type()?;
         if ty.is_symlink() {
             continue;
@@ -75,7 +83,11 @@ pub fn hash_file(repo: &Repo, rel: &str) -> Result<(Mode, Id)> {
 /// Make a user-supplied path (relative to `cwd`) repo-relative, resolving
 /// `.` and `..` lexically. `""` means the repository root.
 pub fn repo_relative(repo: &Repo, cwd: &Path, arg: &str) -> Result<String> {
-    let joined = if Path::new(arg).is_absolute() { PathBuf::from(arg) } else { cwd.join(arg) };
+    let joined = if Path::new(arg).is_absolute() {
+        PathBuf::from(arg)
+    } else {
+        cwd.join(arg)
+    };
     let mut parts: Vec<String> = Vec::new();
     for c in joined.components() {
         match c {
@@ -105,7 +117,9 @@ pub fn write_file(repo: &Repo, rel: &str, mode: Mode, data: &[u8]) -> Result<()>
         fs::create_dir_all(parent)?;
     }
     if path.is_dir() {
-        return Err(Error::invalid(format!("cannot overwrite directory {rel} with a file")));
+        return Err(Error::invalid(format!(
+            "cannot overwrite directory {rel} with a file"
+        )));
     }
     fs::write(&path, data)?;
     let bits = if mode == Mode::Exec { 0o755 } else { 0o644 };
@@ -169,7 +183,10 @@ mod tests {
         let r = repo();
         let cwd = r.root.join("src");
         assert_eq!(repo_relative(&r, &cwd, "main.rs").unwrap(), "src/main.rs");
-        assert_eq!(repo_relative(&r, &cwd, "../README.md").unwrap(), "README.md");
+        assert_eq!(
+            repo_relative(&r, &cwd, "../README.md").unwrap(),
+            "README.md"
+        );
         assert_eq!(repo_relative(&r, &cwd, ".").unwrap(), "src");
         assert_eq!(repo_relative(&r, &r.root, ".").unwrap(), "");
         assert!(repo_relative(&r, &cwd, "../../elsewhere").is_err());

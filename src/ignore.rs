@@ -26,7 +26,9 @@ pub fn glob_match(glob: &str, text: &str) -> bool {
             None => t.is_empty(),
             Some(b'*') => {
                 let rest = &g[1..];
-                (0..=t.len()).take_while(|&i| i == 0 || t[i - 1] != b'/').any(|i| go(rest, &t[i..]))
+                (0..=t.len())
+                    .take_while(|&i| i == 0 || t[i - 1] != b'/')
+                    .any(|i| go(rest, &t[i..]))
             }
             Some(b'?') => !t.is_empty() && t[0] != b'/' && go(&g[1..], &t[1..]),
             Some(&c) => t.first() == Some(&c) && go(&g[1..], &t[1..]),
@@ -56,7 +58,12 @@ impl Ignore {
             if glob.is_empty() {
                 continue;
             }
-            patterns.push(Pattern { glob, dir_only, anchored, negate });
+            patterns.push(Pattern {
+                glob,
+                dir_only,
+                anchored,
+                negate,
+            });
         }
         Ignore { patterns }
     }

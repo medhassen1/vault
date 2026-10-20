@@ -26,7 +26,14 @@ pub fn cat_file(repo: &Repo, mode: CatMode, spec: &str, out: &mut dyn Write) -> 
             Kind::Blob | Kind::Commit => out.write_all(&body)?,
             Kind::Tree => {
                 for e in tree::decode(&body)? {
-                    writeln!(out, "{} {} {}\t{}", e.mode.octal(), e.mode.kind().name(), e.id, e.name)?;
+                    writeln!(
+                        out,
+                        "{} {} {}\t{}",
+                        e.mode.octal(),
+                        e.mode.kind().name(),
+                        e.id,
+                        e.name
+                    )?;
                 }
             }
         },
@@ -36,8 +43,13 @@ pub fn cat_file(repo: &Repo, mode: CatMode, spec: &str, out: &mut dyn Write) -> 
 
 /// Hash a file as a blob, optionally storing it.
 pub fn hash_object(repo: &Repo, cwd: &Path, path: &str, write: bool) -> Result<Id> {
-    let full = if Path::new(path).is_absolute() { Path::new(path).to_path_buf() } else { cwd.join(path) };
-    let data = std::fs::read(&full).map_err(|e| Error::invalid(format!("cannot read {path}: {e}")))?;
+    let full = if Path::new(path).is_absolute() {
+        Path::new(path).to_path_buf()
+    } else {
+        cwd.join(path)
+    };
+    let data =
+        std::fs::read(&full).map_err(|e| Error::invalid(format!("cannot read {path}: {e}")))?;
     if write {
         repo.store.write(Kind::Blob, &data)
     } else {
@@ -52,7 +64,12 @@ pub fn ls_tree(repo: &Repo, spec: &str, recursive: bool, out: &mut dyn Write) ->
     let tree_id = match repo.store.read(&id)? {
         (Kind::Commit, body) => crate::commit::Commit::decode(&body)?.tree,
         (Kind::Tree, _) => id,
-        (kind, _) => return Err(Error::invalid(format!("{spec} is a {}, not a tree", kind.name()))),
+        (kind, _) => {
+            return Err(Error::invalid(format!(
+                "{spec} is a {}, not a tree",
+                kind.name()
+            )))
+        }
     };
     if recursive {
         for (path, (mode, id)) in tree::flatten(&repo.store, &tree_id)? {
@@ -60,7 +77,14 @@ pub fn ls_tree(repo: &Repo, spec: &str, recursive: bool, out: &mut dyn Write) ->
         }
     } else {
         for e in tree::read(&repo.store, &tree_id)? {
-            writeln!(out, "{} {} {}\t{}", e.mode.octal(), e.mode.kind().name(), e.id, e.name)?;
+            writeln!(
+                out,
+                "{} {} {}\t{}",
+                e.mode.octal(),
+                e.mode.kind().name(),
+                e.id,
+                e.name
+            )?;
         }
     }
     Ok(())
@@ -93,7 +117,12 @@ mod tests {
         put(&r, "a.txt", "alpha\n");
         put(&r, "dir/b.txt", "beta\n");
         stage::add(&r, &r.root, &[".".to_string()]).unwrap();
-        let opts = CommitOptions { message: "init".into(), all: false, allow_empty: false, time: Some(1) };
+        let opts = CommitOptions {
+            message: "init".into(),
+            all: false,
+            allow_empty: false,
+            time: Some(1),
+        };
         stage::commit(&r, &opts, &mut Vec::new()).unwrap();
         r
     }
@@ -101,14 +130,25 @@ mod tests {
     #[test]
     fn cat_file_modes() {
         let r = setup("inspect-cat");
-        assert_eq!(capture(|o| cat_file(&r, CatMode::Type, "HEAD", o)), "commit\n");
+        assert_eq!(
+            capture(|o| cat_file(&r, CatMode::Type, "HEAD", o)),
+            "commit\n"
+        );
         let body = capture(|o| cat_file(&r, CatMode::Pretty, "HEAD", o));
-        assert!(body.starts_with("tree ") && body.contains("\n\ninit\n"), "{body}");
+        assert!(
+            body.starts_with("tree ") && body.contains("\n\ninit\n"),
+            "{body}"
+        );
         let size = capture(|o| cat_file(&r, CatMode::Size, "HEAD", o));
         assert_eq!(size.trim().parse::<usize>().unwrap(), body.len());
         let tree_id = r.read_commit(&r.resolve("HEAD").unwrap()).unwrap().tree;
         let listing = capture(|o| cat_file(&r, CatMode::Pretty, &tree_id.to_hex(), o));
-        assert!(listing.contains("blob") && listing.contains("\ta.txt") && listing.contains("40000 tree"), "{listing}");
+        assert!(
+            listing.contains("blob")
+                && listing.contains("\ta.txt")
+                && listing.contains("40000 tree"),
+            "{listing}"
+        );
         let mut sink = Vec::new();
         assert!(cat_file(&r, CatMode::Type, "nope", &mut sink).is_err());
     }
@@ -131,13 +171,29 @@ mod tests {
     fn ls_tree_and_ls_files() {
         let r = setup("inspect-ls");
         let flat = capture(|o| ls_tree(&r, "HEAD", false, o));
-        let names: Vec<&str> = flat.lines().map(|l| l.rsplit('\t').next().unwrap()).collect();
+        let names: Vec<&str> = flat
+            .lines()
+            .map(|l| l.rsplit('\t').next().unwrap())
+            .collect();
         assert_eq!(names, ["a.txt", "dir"]);
         let deep = capture(|o| ls_tree(&r, "HEAD", true, o));
-        let names: Vec<&str> = deep.lines().map(|l| l.rsplit('\t').next().unwrap()).collect();
+        let names: Vec<&str> = deep
+            .lines()
+            .map(|l| l.rsplit('\t').next().unwrap())
+            .collect();
         assert_eq!(names, ["a.txt", "dir/b.txt"]);
         assert_eq!(capture(|o| ls_files(&r, o)), "a.txt\ndir/b.txt\n");
-        let blob = r.resolve(&crate::tree::flatten(&r.store, &r.read_commit(&r.resolve("HEAD").unwrap()).unwrap().tree).unwrap()["a.txt"].1.to_hex()).unwrap();
+        let blob = r
+            .resolve(
+                &crate::tree::flatten(
+                    &r.store,
+                    &r.read_commit(&r.resolve("HEAD").unwrap()).unwrap().tree,
+                )
+                .unwrap()["a.txt"]
+                    .1
+                    .to_hex(),
+            )
+            .unwrap();
         let mut sink = Vec::new();
         assert!(ls_tree(&r, &blob.to_hex(), false, &mut sink).is_err());
     }

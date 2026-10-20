@@ -44,7 +44,10 @@ impl Repo {
         let root = root.canonicalize()?;
         let dir = root.join(VAULT_DIR);
         if !dir.is_dir() {
-            return Err(Error::not_found(format!("repository at {}", root.display())));
+            return Err(Error::not_found(format!(
+                "repository at {}",
+                root.display()
+            )));
         }
         let store = Store::new(dir.join("objects"));
         Ok(Repo { root, dir, store })
@@ -91,7 +94,11 @@ impl Repo {
     }
 
     pub fn config_get(&self, key: &str) -> Option<String> {
-        self.read_config().into_iter().rev().find(|(k, _)| k == key).map(|(_, v)| v)
+        self.read_config()
+            .into_iter()
+            .rev()
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| v)
     }
 
     pub fn config_set(&self, key: &str, value: &str) -> Result<()> {
@@ -103,7 +110,10 @@ impl Repo {
             Some(e) => e.1 = value.to_string(),
             None => entries.push((key.to_string(), value.to_string())),
         }
-        let text: String = entries.iter().map(|(k, v)| format!("{k} = {v}\n")).collect();
+        let text: String = entries
+            .iter()
+            .map(|(k, v)| format!("{k} = {v}\n"))
+            .collect();
         fs::write(self.config_path(), text)?;
         Ok(())
     }
@@ -114,9 +124,12 @@ impl Repo {
 
     /// `Name <email>` from the environment or the repository config.
     pub fn author(&self) -> Result<String> {
-        let name = std::env::var("VAULT_AUTHOR_NAME").ok().or_else(|| self.config_get("user.name"));
-        let email =
-            std::env::var("VAULT_AUTHOR_EMAIL").ok().or_else(|| self.config_get("user.email"));
+        let name = std::env::var("VAULT_AUTHOR_NAME")
+            .ok()
+            .or_else(|| self.config_get("user.name"));
+        let email = std::env::var("VAULT_AUTHOR_EMAIL")
+            .ok()
+            .or_else(|| self.config_get("user.email"));
         match (name, email) {
             (Some(n), Some(e)) if !n.is_empty() && !e.is_empty() => Ok(format!("{n} <{e}>")),
             _ => Err(Error::invalid(
@@ -128,10 +141,16 @@ impl Repo {
 
     /// Commit timestamp: `VAULT_DATE` (unix seconds) if set, else the clock.
     pub fn now(&self) -> i64 {
-        if let Some(t) = std::env::var("VAULT_DATE").ok().and_then(|s| s.trim().parse().ok()) {
+        if let Some(t) = std::env::var("VAULT_DATE")
+            .ok()
+            .and_then(|s| s.trim().parse().ok())
+        {
             return t;
         }
-        SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0)
     }
 }
 
@@ -146,7 +165,10 @@ mod tests {
         let repo = Repo::init(&dir).unwrap();
         assert!(repo.dir.join("objects").is_dir());
         assert!(repo.dir.join("refs/heads").is_dir());
-        assert_eq!(fs::read_to_string(repo.dir.join("HEAD")).unwrap(), "ref: refs/heads/main\n");
+        assert_eq!(
+            fs::read_to_string(repo.dir.join("HEAD")).unwrap(),
+            "ref: refs/heads/main\n"
+        );
         assert!(Repo::init(&dir).is_err());
     }
 

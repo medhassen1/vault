@@ -30,7 +30,9 @@ pub fn create_branch(repo: &Repo, name: &str, start: &str) -> Result<Id> {
     check_ref_name(name)?;
     let full = format!("refs/heads/{name}");
     if repo.read_ref(&full)?.is_some() {
-        return Err(Error::invalid(format!("a branch named {name:?} already exists")));
+        return Err(Error::invalid(format!(
+            "a branch named {name:?} already exists"
+        )));
     }
     let id = repo.resolve(start)?;
     repo.read_commit(&id)?;
@@ -46,7 +48,9 @@ pub fn delete_branch(repo: &Repo, name: &str, force: bool) -> Result<Id> {
         .read_ref(&full)?
         .ok_or_else(|| Error::not_found(format!("branch {name:?}")))?;
     if repo.head()? == Head::Branch(name.to_string()) {
-        return Err(Error::invalid(format!("cannot delete the checked-out branch {name:?}")));
+        return Err(Error::invalid(format!(
+            "cannot delete the checked-out branch {name:?}"
+        )));
     }
     if !force {
         let merged = match repo.head_commit()? {
@@ -84,7 +88,9 @@ pub fn create_tag(repo: &Repo, name: &str, rev: &str) -> Result<Id> {
 
 pub fn delete_tag(repo: &Repo, name: &str) -> Result<Id> {
     let full = format!("refs/tags/{name}");
-    let id = repo.read_ref(&full)?.ok_or_else(|| Error::not_found(format!("tag {name:?}")))?;
+    let id = repo
+        .read_ref(&full)?
+        .ok_or_else(|| Error::not_found(format!("tag {name:?}")))?;
     repo.delete_ref(&full)?;
     Ok(id)
 }
@@ -98,7 +104,12 @@ mod tests {
     fn commit(r: &Repo, f: &str, t: i64) -> Id {
         put(r, f, f);
         stage::add(r, &r.root, &[f.to_string()]).unwrap();
-        let opts = CommitOptions { message: f.into(), all: false, allow_empty: false, time: Some(t) };
+        let opts = CommitOptions {
+            message: f.into(),
+            all: false,
+            allow_empty: false,
+            time: Some(t),
+        };
         stage::commit(r, &opts, &mut Vec::new()).unwrap()
     }
 

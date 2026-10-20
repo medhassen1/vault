@@ -23,7 +23,9 @@ pub fn check_ref_name(name: &str) -> Result<()> {
         || name.contains("..")
         || name.contains("//")
         || name.contains("/.")
-        || name.chars().any(|c| c.is_control() || " ~^:?*[\\".contains(c))
+        || name
+            .chars()
+            .any(|c| c.is_control() || " ~^:?*[\\".contains(c))
         || name == "HEAD"
         || name == "@";
     if bad {
@@ -33,7 +35,11 @@ pub fn check_ref_name(name: &str) -> Result<()> {
 }
 
 fn list_dir(base: &Path, rel: &str, out: &mut Vec<String>) -> Result<()> {
-    let dir = if rel.is_empty() { base.to_path_buf() } else { base.join(rel) };
+    let dir = if rel.is_empty() {
+        base.to_path_buf()
+    } else {
+        base.join(rel)
+    };
     if !dir.is_dir() {
         return Ok(());
     }
@@ -41,7 +47,11 @@ fn list_dir(base: &Path, rel: &str, out: &mut Vec<String>) -> Result<()> {
     names.sort_by_key(|e| e.file_name());
     for e in names {
         let name = e.file_name().to_string_lossy().into_owned();
-        let path = if rel.is_empty() { name.clone() } else { format!("{rel}/{name}") };
+        let path = if rel.is_empty() {
+            name.clone()
+        } else {
+            format!("{rel}/{name}")
+        };
         if e.path().is_dir() {
             list_dir(base, &path, out)?;
         } else if !name.ends_with(".tmp") {
@@ -58,7 +68,9 @@ impl Repo {
         if let Some(r) = text.strip_prefix("ref: refs/heads/") {
             return Ok(Head::Branch(r.to_string()));
         }
-        Ok(Head::Detached(Id::from_hex(text).map_err(|_| Error::corrupt("HEAD is unreadable"))?))
+        Ok(Head::Detached(
+            Id::from_hex(text).map_err(|_| Error::corrupt("HEAD is unreadable"))?,
+        ))
     }
 
     pub fn set_head_branch(&self, name: &str) -> Result<()> {
@@ -98,7 +110,11 @@ impl Repo {
         let stop = self.dir.join("refs");
         let mut cur = path.parent().map(Path::to_path_buf);
         while let Some(d) = cur {
-            if d.starts_with(&stop) && d != stop.join("heads") && d != stop.join("tags") && d != stop {
+            if d.starts_with(&stop)
+                && d != stop.join("heads")
+                && d != stop.join("tags")
+                && d != stop
+            {
                 if fs::remove_dir(&d).is_err() {
                     break;
                 }
@@ -159,7 +175,12 @@ impl Repo {
             Some(i) => {
                 let rest = &spec[i..];
                 let n = if let Some(num) = rest.strip_prefix('~') {
-                    if num.is_empty() { 1 } else { num.parse().map_err(|_| Error::invalid(format!("bad revision {spec:?}")))? }
+                    if num.is_empty() {
+                        1
+                    } else {
+                        num.parse()
+                            .map_err(|_| Error::invalid(format!("bad revision {spec:?}")))?
+                    }
                 } else if rest == "^" {
                     1
                 } else {
@@ -219,9 +240,15 @@ mod tests {
 
     fn commit(repo: &Repo, parents: Vec<Id>, msg: &str) -> Id {
         let tree = tree::build(&repo.store, &FileMap::new()).unwrap();
-        Commit { tree, parents, author: "T <t@t>".into(), time: 1, message: msg.into() }
-            .write(&repo.store)
-            .unwrap()
+        Commit {
+            tree,
+            parents,
+            author: "T <t@t>".into(),
+            time: 1,
+            message: msg.into(),
+        }
+        .write(&repo.store)
+        .unwrap()
     }
 
     #[test]
@@ -229,7 +256,10 @@ mod tests {
         for ok in ["main", "feature/x", "v1.0", "a-b_c"] {
             assert!(check_ref_name(ok).is_ok(), "{ok}");
         }
-        for bad in ["", "-x", "/x", "x/", ".x", "x.", "a..b", "a b", "a//b", "x.lock", "HEAD", "a~1", "a:b", "a/.b"] {
+        for bad in [
+            "", "-x", "/x", "x/", ".x", "x.", "a..b", "a b", "a//b", "x.lock", "HEAD", "a~1",
+            "a:b", "a/.b",
+        ] {
             assert!(check_ref_name(bad).is_err(), "{bad:?}");
         }
     }

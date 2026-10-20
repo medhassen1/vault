@@ -27,17 +27,27 @@ fn stage_file(repo: &Repo, index: &mut Index, rel: &str) -> Result<()> {
 /// removed from the index.
 pub fn add(repo: &Repo, cwd: &Path, paths: &[String]) -> Result<usize> {
     if paths.is_empty() {
-        return Err(Error::invalid("nothing specified; use `vault add <path>` or `vault add .`"));
+        return Err(Error::invalid(
+            "nothing specified; use `vault add <path>` or `vault add .`",
+        ));
     }
     let ignore = worktree::load_ignore(repo);
     let mut index = repo.load_index()?;
     let mut touched = 0;
     for arg in paths {
         let rel = worktree::repo_relative(repo, cwd, arg)?;
-        let full = if rel.is_empty() { repo.root.clone() } else { repo.root.join(&rel) };
+        let full = if rel.is_empty() {
+            repo.root.clone()
+        } else {
+            repo.root.join(&rel)
+        };
         if full.is_dir() {
             let files = worktree::walk(repo, &ignore, &rel)?;
-            let prefix = if rel.is_empty() { String::new() } else { format!("{rel}/") };
+            let prefix = if rel.is_empty() {
+                String::new()
+            } else {
+                format!("{rel}/")
+            };
             let gone: Vec<String> = index
                 .files
                 .keys()
@@ -93,7 +103,9 @@ pub struct CommitOptions {
 pub fn commit(repo: &Repo, opts: &CommitOptions, out: &mut dyn Write) -> Result<Id> {
     let message = opts.message.trim_end();
     if message.trim().is_empty() {
-        return Err(Error::invalid("aborting commit due to empty commit message"));
+        return Err(Error::invalid(
+            "aborting commit due to empty commit message",
+        ));
     }
     let author = repo.author()?;
     let mut index = repo.load_index()?;
@@ -124,10 +136,18 @@ pub fn commit(repo: &Repo, opts: &CommitOptions, out: &mut dyn Write) -> Result<
         crate::refs::Head::Branch(b) => b,
         crate::refs::Head::Detached(_) => "detached HEAD".to_string(),
     };
-    let root = if parent.is_none() { " (root-commit)" } else { "" };
+    let root = if parent.is_none() {
+        " (root-commit)"
+    } else {
+        ""
+    };
     writeln!(out, "[{label}{root} {}] {}", id.short(8), commit.summary())?;
     let changes = crate::status::compare(&old_files, &index.files).len();
-    writeln!(out, " {changes} file{} changed", if changes == 1 { "" } else { "s" })?;
+    writeln!(
+        out,
+        " {changes} file{} changed",
+        if changes == 1 { "" } else { "s" }
+    )?;
     Ok(id)
 }
 
@@ -142,7 +162,12 @@ mod tests {
     }
 
     fn commit_all(r: &Repo, msg: &str) -> Id {
-        let opts = CommitOptions { message: msg.into(), all: false, allow_empty: false, time: None };
+        let opts = CommitOptions {
+            message: msg.into(),
+            all: false,
+            allow_empty: false,
+            time: None,
+        };
         let mut sink = Vec::new();
         commit(r, &opts, &mut sink).unwrap()
     }
@@ -156,7 +181,10 @@ mod tests {
         assert_eq!(add(&r, &r.root, &args(&["a.txt"])).unwrap(), 1);
         assert_eq!(add(&r, &r.root, &args(&["src"])).unwrap(), 2);
         let idx = r.load_index().unwrap();
-        assert_eq!(idx.files.keys().collect::<Vec<_>>(), ["a.txt", "src/b.txt", "src/c.txt"]);
+        assert_eq!(
+            idx.files.keys().collect::<Vec<_>>(),
+            ["a.txt", "src/b.txt", "src/c.txt"]
+        );
         assert!(add(&r, &r.root, &args(&["missing"])).is_err());
         assert!(add(&r, &r.root, &[]).is_err());
     }
@@ -182,7 +210,19 @@ mod tests {
         let r = repo("stage-commit");
         put(&r, "f.txt", "one");
         add(&r, &r.root, &args(&["f.txt"])).unwrap();
-        let out = capture(|o| commit(&r, &CommitOptions { message: "first".into(), all: false, allow_empty: false, time: None }, o).map(|_| ()));
+        let out = capture(|o| {
+            commit(
+                &r,
+                &CommitOptions {
+                    message: "first".into(),
+                    all: false,
+                    allow_empty: false,
+                    time: None,
+                },
+                o,
+            )
+            .map(|_| ())
+        });
         assert!(out.starts_with("[main (root-commit) "), "{out}");
         let c1 = r.head_commit().unwrap().unwrap();
         assert!(r.read_commit(&c1).unwrap().parents.is_empty());
@@ -197,14 +237,24 @@ mod tests {
     fn refuses_empty_commits_and_empty_messages() {
         let r = repo("stage-empty");
         let mut sink = Vec::new();
-        let opts = |m: &str| CommitOptions { message: m.into(), all: false, allow_empty: false, time: None };
+        let opts = |m: &str| CommitOptions {
+            message: m.into(),
+            all: false,
+            allow_empty: false,
+            time: None,
+        };
         assert!(commit(&r, &opts("nothing staged"), &mut sink).is_err());
         put(&r, "f", "x");
         add(&r, &r.root, &args(&["f"])).unwrap();
         assert!(commit(&r, &opts("   \n"), &mut sink).is_err());
         commit_all(&r, "ok");
         assert!(commit(&r, &opts("again"), &mut sink).is_err());
-        let allow = CommitOptions { message: "empty on purpose".into(), all: false, allow_empty: true, time: None };
+        let allow = CommitOptions {
+            message: "empty on purpose".into(),
+            all: false,
+            allow_empty: true,
+            time: None,
+        };
         assert!(commit(&r, &allow, &mut sink).is_ok());
     }
 
@@ -217,7 +267,12 @@ mod tests {
         put(&r, "f", "x");
         add(&r, &r.root, &args(&["f"])).unwrap();
         let mut sink = Vec::new();
-        let opts = CommitOptions { message: "m".into(), all: false, allow_empty: false, time: None };
+        let opts = CommitOptions {
+            message: "m".into(),
+            all: false,
+            allow_empty: false,
+            time: None,
+        };
         let err = commit(&r, &opts, &mut sink).unwrap_err().to_string();
         assert!(err.contains("author identity unknown"), "{err}");
     }
@@ -233,7 +288,12 @@ mod tests {
         std::fs::remove_file(r.root.join("other.txt")).unwrap();
         put(&r, "untracked.txt", "u");
         let mut sink = Vec::new();
-        let opts = CommitOptions { message: "auto".into(), all: true, allow_empty: false, time: None };
+        let opts = CommitOptions {
+            message: "auto".into(),
+            all: true,
+            allow_empty: false,
+            time: None,
+        };
         commit(&r, &opts, &mut sink).unwrap();
         let st = status::compute(&r).unwrap();
         assert!(st.staged.is_empty() && st.unstaged.is_empty());

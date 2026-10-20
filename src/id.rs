@@ -18,7 +18,9 @@ impl Id {
     }
 
     pub fn from_slice(b: &[u8]) -> Result<Id> {
-        let arr: [u8; 32] = b.try_into().map_err(|_| Error::corrupt("id is not 32 bytes"))?;
+        let arr: [u8; 32] = b
+            .try_into()
+            .map_err(|_| Error::corrupt("id is not 32 bytes"))?;
         Ok(Id(arr))
     }
 

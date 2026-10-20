@@ -54,19 +54,32 @@ pub fn diff_lines<'a>(a: &[&'a str], b: &[&'a str]) -> Vec<Edit<'a>> {
     for d in (0..trace.len() as isize).rev() {
         let v = &trace[d as usize];
         let k = x - y;
-        let prev_k = if k == -d || (k != d && v[idx(k - 1)] < v[idx(k + 1)]) { k + 1 } else { k - 1 };
+        let prev_k = if k == -d || (k != d && v[idx(k - 1)] < v[idx(k + 1)]) {
+            k + 1
+        } else {
+            k - 1
+        };
         let prev_x = v[idx(prev_k)];
         let prev_y = prev_x - prev_k;
         while x > prev_x && y > prev_y {
-            edits.push(Edit { op: Op::Equal, line: a[(x - 1) as usize] });
+            edits.push(Edit {
+                op: Op::Equal,
+                line: a[(x - 1) as usize],
+            });
             x -= 1;
             y -= 1;
         }
         if d > 0 {
             if x == prev_x {
-                edits.push(Edit { op: Op::Insert, line: b[prev_y as usize] });
+                edits.push(Edit {
+                    op: Op::Insert,
+                    line: b[prev_y as usize],
+                });
             } else {
-                edits.push(Edit { op: Op::Delete, line: a[prev_x as usize] });
+                edits.push(Edit {
+                    op: Op::Delete,
+                    line: a[prev_x as usize],
+                });
             }
         }
         x = prev_x;
@@ -85,8 +98,12 @@ pub fn stat(edits: &[Edit<'_>]) -> (usize, usize) {
 
 /// Unified diff hunks (without file headers); empty when nothing changed.
 pub fn unified_hunks(edits: &[Edit<'_>], context: usize) -> String {
-    let changed: Vec<usize> =
-        edits.iter().enumerate().filter(|(_, e)| e.op != Op::Equal).map(|(i, _)| i).collect();
+    let changed: Vec<usize> = edits
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| e.op != Op::Equal)
+        .map(|(i, _)| i)
+        .collect();
     if changed.is_empty() {
         return String::new();
     }
@@ -119,8 +136,16 @@ pub fn unified_hunks(edits: &[Edit<'_>], context: usize) -> String {
         let slice = &edits[lo..hi];
         let a_len = slice.iter().filter(|e| e.op != Op::Insert).count();
         let b_len = slice.iter().filter(|e| e.op != Op::Delete).count();
-        let a_start = if a_len == 0 { a_before[lo] } else { a_before[lo] + 1 };
-        let b_start = if b_len == 0 { b_before[lo] } else { b_before[lo] + 1 };
+        let a_start = if a_len == 0 {
+            a_before[lo]
+        } else {
+            a_before[lo] + 1
+        };
+        let b_start = if b_len == 0 {
+            b_before[lo]
+        } else {
+            b_before[lo] + 1
+        };
         out.push_str(&format!("@@ -{a_start},{a_len} +{b_start},{b_len} @@\n"));
         for e in slice {
             let sign = match e.op {
@@ -186,7 +211,13 @@ mod tests {
     fn minimal_scripts() {
         assert_eq!(check(&["a", "b", "c"], &["a", "x", "c"]), 2);
         assert_eq!(check(&["a", "b", "c", "d"], &["b", "c"]), 2);
-        assert_eq!(check(&["A", "B", "C", "A", "B", "B", "A"], &["C", "B", "A", "B", "A", "C"]), 5);
+        assert_eq!(
+            check(
+                &["A", "B", "C", "A", "B", "B", "A"],
+                &["C", "B", "A", "B", "A", "C"]
+            ),
+            5
+        );
         assert_eq!(check(&["x"], &["y"]), 2);
     }
 
@@ -194,7 +225,9 @@ mod tests {
     fn randomised_scripts_reconstruct_both_sides() {
         let mut seed = 7u64;
         let mut next = |m: u64| {
-            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
             (seed >> 33) % m
         };
         let alphabet = ["a", "b", "c", "d"];
@@ -211,7 +244,10 @@ mod tests {
         let new = "1\n2\n3\nfour\n5\n6\n7\n8\n9\n10\nextra\n";
         let d = unified("a/f", "b/f", old, new, 2);
         assert!(d.starts_with("--- a/f\n+++ b/f\n"));
-        assert!(d.contains("@@ -2,5 +2,5 @@\n 2\n 3\n-4\n+four\n 5\n 6\n"), "{d}");
+        assert!(
+            d.contains("@@ -2,5 +2,5 @@\n 2\n 3\n-4\n+four\n 5\n 6\n"),
+            "{d}"
+        );
         assert!(d.contains("@@ -9,2 +9,3 @@\n 9\n 10\n+extra\n"), "{d}");
     }
 

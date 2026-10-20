@@ -29,20 +29,25 @@ impl Commit {
         for p in &self.parents {
             s.push_str(&format!("parent {p}\n"));
         }
-        s.push_str(&format!("author {} {}\n\n{}", self.author, self.time, self.message));
+        s.push_str(&format!(
+            "author {} {}\n\n{}",
+            self.author, self.time, self.message
+        ));
         s.into_bytes()
     }
 
     pub fn decode(body: &[u8]) -> Result<Commit> {
         let text = std::str::from_utf8(body).map_err(|_| Error::corrupt("commit is not utf-8"))?;
-        let (head, message) =
-            text.split_once("\n\n").ok_or_else(|| Error::corrupt("commit has no message"))?;
+        let (head, message) = text
+            .split_once("\n\n")
+            .ok_or_else(|| Error::corrupt("commit has no message"))?;
         let mut tree = None;
         let mut parents = Vec::new();
         let mut author = None;
         for line in head.lines() {
-            let (key, value) =
-                line.split_once(' ').ok_or_else(|| Error::corrupt("malformed commit header"))?;
+            let (key, value) = line
+                .split_once(' ')
+                .ok_or_else(|| Error::corrupt("malformed commit header"))?;
             match key {
                 "tree" => tree = Some(Id::from_hex(value)?),
                 "parent" => parents.push(Id::from_hex(value)?),
@@ -50,8 +55,9 @@ impl Commit {
                     let (who, time) = value
                         .rsplit_once(' ')
                         .ok_or_else(|| Error::corrupt("author line has no time"))?;
-                    let time: i64 =
-                        time.parse().map_err(|_| Error::corrupt("author time is not a number"))?;
+                    let time: i64 = time
+                        .parse()
+                        .map_err(|_| Error::corrupt("author time is not a number"))?;
                     author = Some((who.to_string(), time));
                 }
                 other => return Err(Error::corrupt(format!("unknown commit header {other:?}"))),
@@ -59,7 +65,13 @@ impl Commit {
         }
         let tree = tree.ok_or_else(|| Error::corrupt("commit has no tree"))?;
         let (author, time) = author.ok_or_else(|| Error::corrupt("commit has no author"))?;
-        Ok(Commit { tree, parents, author, time, message: message.to_string() })
+        Ok(Commit {
+            tree,
+            parents,
+            author,
+            time,
+            message: message.to_string(),
+        })
     }
 
     pub fn write(&self, store: &Store) -> Result<Id> {
@@ -95,14 +107,24 @@ mod tests {
     fn round_trips() {
         let c = sample();
         assert_eq!(Commit::decode(&c.encode()).unwrap(), c);
-        let root = Commit { parents: vec![], ..sample() };
+        let root = Commit {
+            parents: vec![],
+            ..sample()
+        };
         assert_eq!(Commit::decode(&root.encode()).unwrap(), root);
     }
 
     #[test]
     fn summary_is_first_line() {
         assert_eq!(sample().summary(), "Add engine");
-        assert_eq!(Commit { message: String::new(), ..sample() }.summary(), "");
+        assert_eq!(
+            Commit {
+                message: String::new(),
+                ..sample()
+            }
+            .summary(),
+            ""
+        );
     }
 
     #[test]

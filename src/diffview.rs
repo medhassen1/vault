@@ -21,7 +21,10 @@ pub enum Source {
 pub type Snapshot = BTreeMap<String, (Mode, Source)>;
 
 pub fn from_files(files: &FileMap) -> Snapshot {
-    files.iter().map(|(p, &(m, id))| (p.clone(), (m, Source::Blob(id)))).collect()
+    files
+        .iter()
+        .map(|(p, &(m, id))| (p.clone(), (m, Source::Blob(id))))
+        .collect()
 }
 
 /// Snapshot the working-tree state of the given tracked paths. Missing
@@ -47,7 +50,9 @@ fn bytes(repo: &Repo, path: &str, src: &Source) -> Result<Vec<u8>> {
 
 fn selected(path: &str, filters: &[String]) -> bool {
     filters.is_empty()
-        || filters.iter().any(|f| f.is_empty() || path == f || path.starts_with(&format!("{f}/")))
+        || filters
+            .iter()
+            .any(|f| f.is_empty() || path == f || path.starts_with(&format!("{f}/")))
 }
 
 /// Write a git-style diff of every differing file. Returns the number of
@@ -88,10 +93,19 @@ pub fn render(
             writeln!(out, "Binary files a/{path} and b/{path} differ")?;
             continue;
         }
-        let text = |b: Option<Vec<u8>>| String::from_utf8_lossy(&b.unwrap_or_default()).into_owned();
+        let text =
+            |b: Option<Vec<u8>>| String::from_utf8_lossy(&b.unwrap_or_default()).into_owned();
         let (a_name, b_name) = (
-            if o.is_some() { format!("a/{path}") } else { "/dev/null".to_string() },
-            if n.is_some() { format!("b/{path}") } else { "/dev/null".to_string() },
+            if o.is_some() {
+                format!("a/{path}")
+            } else {
+                "/dev/null".to_string()
+            },
+            if n.is_some() {
+                format!("b/{path}")
+            } else {
+                "/dev/null".to_string()
+            },
         );
         out.write_all(diff::unified(&a_name, &b_name, &text(ob), &text(nb), context).as_bytes())?;
     }
@@ -126,10 +140,21 @@ mod tests {
             Ok(())
         });
         assert_eq!(n, 3);
-        assert!(out.contains("diff --vault a/keep.txt b/keep.txt\n--- a/keep.txt\n+++ b/keep.txt\n"), "{out}");
+        assert!(
+            out.contains("diff --vault a/keep.txt b/keep.txt\n--- a/keep.txt\n+++ b/keep.txt\n"),
+            "{out}"
+        );
         assert!(out.contains("-2\n+two\n"), "{out}");
-        assert!(out.contains("deleted file mode 100644\n--- a/gone.txt\n+++ /dev/null\n"), "{out}");
-        assert!(out.contains("new file mode 100644\n--- /dev/null\n+++ b/new.txt\n@@ -0,0 +1,1 @@\n+hello\n"), "{out}");
+        assert!(
+            out.contains("deleted file mode 100644\n--- a/gone.txt\n+++ /dev/null\n"),
+            "{out}"
+        );
+        assert!(
+            out.contains(
+                "new file mode 100644\n--- /dev/null\n+++ b/new.txt\n@@ -0,0 +1,1 @@\n+hello\n"
+            ),
+            "{out}"
+        );
     }
 
     #[test]

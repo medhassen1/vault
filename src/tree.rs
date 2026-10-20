@@ -110,15 +110,26 @@ pub fn build(store: &Store, files: &FileMap) -> Result<Id> {
     let mut subdirs: BTreeMap<&str, FileMap> = BTreeMap::new();
     for (path, &(mode, id)) in files {
         match path.split_once('/') {
-            None => direct.push(Entry { mode, name: path.clone(), id }),
+            None => direct.push(Entry {
+                mode,
+                name: path.clone(),
+                id,
+            }),
             Some((dir, rest)) => {
-                subdirs.entry(dir).or_default().insert(rest.to_string(), (mode, id));
+                subdirs
+                    .entry(dir)
+                    .or_default()
+                    .insert(rest.to_string(), (mode, id));
             }
         }
     }
     for (dir, sub) in subdirs {
         let id = build(store, &sub)?;
-        direct.push(Entry { mode: Mode::Dir, name: dir.to_string(), id });
+        direct.push(Entry {
+            mode: Mode::Dir,
+            name: dir.to_string(),
+            id,
+        });
     }
     store.write(Kind::Tree, &encode(&direct))
 }
@@ -148,12 +159,20 @@ mod tests {
     use crate::store::temp_dir;
 
     fn entry(mode: Mode, name: &str, n: u8) -> Entry {
-        Entry { mode, name: name.into(), id: Id([n; 32]) }
+        Entry {
+            mode,
+            name: name.into(),
+            id: Id([n; 32]),
+        }
     }
 
     #[test]
     fn encode_sorts_and_round_trips() {
-        let entries = vec![entry(Mode::File, "b", 2), entry(Mode::Dir, "a", 1), entry(Mode::Exec, "c", 3)];
+        let entries = vec![
+            entry(Mode::File, "b", 2),
+            entry(Mode::Dir, "a", 1),
+            entry(Mode::Exec, "c", 3),
+        ];
         let decoded = decode(&encode(&entries)).unwrap();
         let names: Vec<&str> = decoded.iter().map(|e| e.name.as_str()).collect();
         assert_eq!(names, ["a", "b", "c"]);
@@ -184,7 +203,11 @@ mod tests {
         files.insert("src/deep/x.sh".into(), (Mode::Exec, c));
         let root = build(&store, &files).unwrap();
         assert_eq!(flatten(&store, &root).unwrap(), files);
-        let top: Vec<String> = read(&store, &root).unwrap().into_iter().map(|e| e.name).collect();
+        let top: Vec<String> = read(&store, &root)
+            .unwrap()
+            .into_iter()
+            .map(|e| e.name)
+            .collect();
         assert_eq!(top, ["src", "top.txt"]);
     }
 
@@ -199,6 +222,11 @@ mod tests {
         f2.insert("z".into(), (Mode::File, a));
         f2.insert("x/y".into(), (Mode::File, a));
         assert_eq!(build(&store, &f1).unwrap(), build(&store, &f2).unwrap());
-        assert_eq!(flatten(&store, &build(&store, &FileMap::new()).unwrap()).unwrap().len(), 0);
+        assert_eq!(
+            flatten(&store, &build(&store, &FileMap::new()).unwrap())
+                .unwrap()
+                .len(),
+            0
+        );
     }
 }

@@ -48,9 +48,12 @@ pub fn unframe(data: &[u8]) -> Result<(Kind, Vec<u8>)> {
         .ok_or_else(|| Error::corrupt("object header has no terminator"))?;
     let header = std::str::from_utf8(&data[..nul])
         .map_err(|_| Error::corrupt("object header is not utf-8"))?;
-    let (kind, len) =
-        header.split_once(' ').ok_or_else(|| Error::corrupt("malformed object header"))?;
-    let len: usize = len.parse().map_err(|_| Error::corrupt("bad object length"))?;
+    let (kind, len) = header
+        .split_once(' ')
+        .ok_or_else(|| Error::corrupt("malformed object header"))?;
+    let len: usize = len
+        .parse()
+        .map_err(|_| Error::corrupt("bad object length"))?;
     let body = &data[nul + 1..];
     if body.len() != len {
         return Err(Error::corrupt(format!(

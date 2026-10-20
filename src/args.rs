@@ -51,7 +51,10 @@ impl Parsed {
     }
 
     pub fn value(&self, name: &str) -> Option<&str> {
-        self.values.get(name).and_then(|v| v.last()).map(String::as_str)
+        self.values
+            .get(name)
+            .and_then(|v| v.last())
+            .map(String::as_str)
     }
 
     pub fn values(&self, name: &str) -> &[String] {
@@ -76,20 +79,30 @@ pub fn parse(args: &[String], with_value: &[&str], flags: &[&str]) -> Result<Par
             if !is_value(name) {
                 return Err(ArgError::Unknown(arg.to_string()));
             }
-            out.values.entry(name.to_string()).or_default().push(value.to_string());
+            out.values
+                .entry(name.to_string())
+                .or_default()
+                .push(value.to_string());
             continue;
         }
         let name = canonical(arg);
         if is_value(name) {
-            let v = args.get(i).ok_or_else(|| ArgError::MissingValue(arg.to_string()))?;
+            let v = args
+                .get(i)
+                .ok_or_else(|| ArgError::MissingValue(arg.to_string()))?;
             i += 1;
-            out.values.entry(name.to_string()).or_default().push(v.clone());
+            out.values
+                .entry(name.to_string())
+                .or_default()
+                .push(v.clone());
         } else if is_flag(name) {
             out.flags.insert(name.to_string());
         } else if arg.len() > 2
             && arg.starts_with('-')
             && !arg.starts_with("--")
-            && arg[1..].chars().all(|c| is_flag(&format!("-{c}")) || is_value(&format!("-{c}")))
+            && arg[1..]
+                .chars()
+                .all(|c| is_flag(&format!("-{c}")) || is_value(&format!("-{c}")))
         {
             // Clustered short options: every char but the last must be a flag.
             let chars: Vec<char> = arg[1..].chars().collect();
@@ -99,7 +112,9 @@ pub fn parse(args: &[String], with_value: &[&str], flags: &[&str]) -> Result<Par
                     if n != chars.len() - 1 {
                         return Err(ArgError::Unknown(arg.to_string()));
                     }
-                    let v = args.get(i).ok_or_else(|| ArgError::MissingValue(short.clone()))?;
+                    let v = args
+                        .get(i)
+                        .ok_or_else(|| ArgError::MissingValue(short.clone()))?;
                     i += 1;
                     out.values.entry(short).or_default().push(v.clone());
                 } else {
@@ -125,7 +140,12 @@ mod tests {
 
     #[test]
     fn flags_values_and_positionals() {
-        let p = parse(&a(&["-m", "msg", "--staged", "x", "-n", "3", "y"]), &["-m", "-n"], &["--staged"]).unwrap();
+        let p = parse(
+            &a(&["-m", "msg", "--staged", "x", "-n", "3", "y"]),
+            &["-m", "-n"],
+            &["--staged"],
+        )
+        .unwrap();
         assert_eq!(p.value("-m"), Some("msg"));
         assert_eq!(p.value("-n"), Some("3"));
         assert!(p.flag("--staged") && !p.flag("-a"));
@@ -134,7 +154,12 @@ mod tests {
 
     #[test]
     fn long_forms_aliases_and_repeats() {
-        let p = parse(&a(&["--message=one", "--message", "two", "--cached"]), &["-m"], &["--staged"]).unwrap();
+        let p = parse(
+            &a(&["--message=one", "--message", "two", "--cached"]),
+            &["-m"],
+            &["--staged"],
+        )
+        .unwrap();
         assert_eq!(p.values("-m"), ["one", "two"]);
         assert!(p.flag("--staged"));
     }
@@ -156,9 +181,18 @@ mod tests {
 
     #[test]
     fn errors() {
-        assert!(matches!(parse(&a(&["--bogus"]), &[], &[]), Err(ArgError::Unknown(_))));
-        assert!(matches!(parse(&a(&["-m"]), &["-m"], &[]), Err(ArgError::MissingValue(_))));
-        assert!(matches!(parse(&a(&["--staged=1"]), &[], &["--staged"]), Err(ArgError::Unknown(_))));
+        assert!(matches!(
+            parse(&a(&["--bogus"]), &[], &[]),
+            Err(ArgError::Unknown(_))
+        ));
+        assert!(matches!(
+            parse(&a(&["-m"]), &["-m"], &[]),
+            Err(ArgError::MissingValue(_))
+        ));
+        assert!(matches!(
+            parse(&a(&["--staged=1"]), &[], &["--staged"]),
+            Err(ArgError::Unknown(_))
+        ));
         assert_eq!(parse(&a(&["-"]), &[], &[]).unwrap().positional, ["-"]);
     }
 }

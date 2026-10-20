@@ -72,8 +72,12 @@ impl Index {
     /// Remove `path` and everything below it; returns how many entries went.
     pub fn remove_tree(&mut self, path: &str) -> usize {
         let prefix = format!("{path}/");
-        let doomed: Vec<String> =
-            self.files.keys().filter(|k| *k == path || k.starts_with(&prefix)).cloned().collect();
+        let doomed: Vec<String> = self
+            .files
+            .keys()
+            .filter(|k| *k == path || k.starts_with(&prefix))
+            .cloned()
+            .collect();
         for k in &doomed {
             self.files.remove(k);
         }

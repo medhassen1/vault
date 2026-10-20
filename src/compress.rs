@@ -83,7 +83,9 @@ pub fn decompress(data: &[u8]) -> Result<Vec<u8>> {
     let mut len: u64 = 0;
     let mut shift = 0;
     loop {
-        let b = *data.get(pos).ok_or_else(|| Error::corrupt("truncated length"))?;
+        let b = *data
+            .get(pos)
+            .ok_or_else(|| Error::corrupt("truncated length"))?;
         pos += 1;
         if shift > 56 {
             return Err(Error::corrupt("length too large"));
@@ -100,18 +102,30 @@ pub fn decompress(data: &[u8]) -> Result<Vec<u8>> {
     }
     let mut out: Vec<u8> = Vec::with_capacity(len.min(1 << 24));
     while out.len() < len {
-        let ctrl = *data.get(pos).ok_or_else(|| Error::corrupt("truncated data"))?;
+        let ctrl = *data
+            .get(pos)
+            .ok_or_else(|| Error::corrupt("truncated data"))?;
         pos += 1;
         for bit in 0..8 {
             if out.len() >= len {
                 break;
             }
             if ctrl & (1 << bit) != 0 {
-                out.push(*data.get(pos).ok_or_else(|| Error::corrupt("truncated literal"))?);
+                out.push(
+                    *data
+                        .get(pos)
+                        .ok_or_else(|| Error::corrupt("truncated literal"))?,
+                );
                 pos += 1;
             } else {
-                let b0 = *data.get(pos).ok_or_else(|| Error::corrupt("truncated match"))? as usize;
-                let b1 = *data.get(pos + 1).ok_or_else(|| Error::corrupt("truncated match"))? as usize;
+                let b0 = *data
+                    .get(pos)
+                    .ok_or_else(|| Error::corrupt("truncated match"))?
+                    as usize;
+                let b1 = *data
+                    .get(pos + 1)
+                    .ok_or_else(|| Error::corrupt("truncated match"))?
+                    as usize;
                 pos += 2;
                 let dist = ((b0 << 4) | (b1 >> 4)) + 1;
                 let l = (b1 & 15) + MIN_MATCH;

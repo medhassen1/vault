@@ -97,7 +97,11 @@ pub fn compute(repo: &Repo) -> Result<Status> {
             untracked.push(shown);
         }
     }
-    Ok(Status { staged, unstaged, untracked })
+    Ok(Status {
+        staged,
+        unstaged,
+        untracked,
+    })
 }
 
 pub fn print(repo: &Repo, out: &mut dyn Write) -> Result<()> {
@@ -144,7 +148,12 @@ mod tests {
     }
 
     fn do_commit(r: &Repo) {
-        let opts = CommitOptions { message: "c".into(), all: false, allow_empty: false, time: None };
+        let opts = CommitOptions {
+            message: "c".into(),
+            all: false,
+            allow_empty: false,
+            time: None,
+        };
         stage::commit(r, &opts, &mut Vec::new()).unwrap();
     }
 
@@ -152,7 +161,10 @@ mod tests {
     fn fresh_repo_is_clean_and_unborn() {
         let r = repo("status-fresh");
         let out = capture(|o| print(&r, o));
-        assert!(out.contains("On branch main") && out.contains("No commits yet"), "{out}");
+        assert!(
+            out.contains("On branch main") && out.contains("No commits yet"),
+            "{out}"
+        );
         assert!(out.contains("nothing to commit, working tree clean"));
     }
 
@@ -172,11 +184,17 @@ mod tests {
         assert_eq!(st.staged, [(Change::Modified, "a.txt".to_string())]);
         assert_eq!(
             st.unstaged,
-            [(Change::Deleted, "a.txt".to_string()), (Change::Modified, "b.txt".to_string())]
+            [
+                (Change::Deleted, "a.txt".to_string()),
+                (Change::Modified, "b.txt".to_string())
+            ]
         );
         assert_eq!(st.untracked, ["c.txt"]);
         let out = capture(|o| print(&r, o));
-        assert!(out.contains("Changes to be committed:\n\tmodified:  a.txt"), "{out}");
+        assert!(
+            out.contains("Changes to be committed:\n\tmodified:  a.txt"),
+            "{out}"
+        );
         assert!(out.contains("Untracked files:\n\tc.txt"), "{out}");
     }
 
@@ -199,8 +217,15 @@ mod tests {
         stage::add(&r, &r.root, &args(&["run.sh"])).unwrap();
         do_commit(&r);
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(r.root.join("run.sh"), std::fs::Permissions::from_mode(0o755)).unwrap();
-        assert_eq!(compute(&r).unwrap().unstaged, [(Change::Modified, "run.sh".to_string())]);
+        std::fs::set_permissions(
+            r.root.join("run.sh"),
+            std::fs::Permissions::from_mode(0o755),
+        )
+        .unwrap();
+        assert_eq!(
+            compute(&r).unwrap().unstaged,
+            [(Change::Modified, "run.sh".to_string())]
+        );
     }
 
     #[test]
@@ -216,7 +241,11 @@ mod tests {
         let c = compare(&old, &new);
         assert_eq!(
             c,
-            [(Change::Deleted, "a".to_string()), (Change::Modified, "b".to_string()), (Change::Added, "c".to_string())]
+            [
+                (Change::Deleted, "a".to_string()),
+                (Change::Modified, "b".to_string()),
+                (Change::Added, "c".to_string())
+            ]
         );
     }
 }

@@ -9,12 +9,16 @@ fn branch_checkout_and_return() {
     vault(&d, &["checkout", "-b", "feature"]).ok();
     commit_file(&d, "b.txt", "feature only\n", "feature work");
     assert!(d.join("b.txt").exists());
-    assert!(vault(&d, &["checkout", "main"]).ok().contains("Switched to branch 'main'"));
+    assert!(vault(&d, &["checkout", "main"])
+        .ok()
+        .contains("Switched to branch 'main'"));
     assert!(!d.join("b.txt").exists());
     assert_eq!(vault(&d, &["branch"]).ok(), "  feature\n* main\n");
     vault(&d, &["checkout", "feature"]).ok();
     assert_eq!(read(&d, "b.txt"), "feature only\n");
-    assert!(vault(&d, &["checkout", "feature"]).ok().contains("Already on 'feature'"));
+    assert!(vault(&d, &["checkout", "feature"])
+        .ok()
+        .contains("Already on 'feature'"));
 }
 
 #[test]
@@ -44,13 +48,22 @@ fn detached_head_and_revision_syntax() {
     assert!(out.contains("detached HEAD"), "{out}");
     assert_eq!(read(&d, "f"), "1\n");
     assert!(vault(&d, &["status"]).ok().contains("HEAD detached at"));
-    assert!(vault(&d, &["branch"]).ok().starts_with("* (HEAD detached at "));
+    assert!(vault(&d, &["branch"])
+        .ok()
+        .starts_with("* (HEAD detached at "));
     commit_file(&d, "f", "detached edit\n", "orphan");
     assert!(vault(&d, &["log", "--oneline"]).ok().contains("(HEAD)"));
     vault(&d, &["checkout", "main"]).ok();
     assert_eq!(read(&d, "f"), "3\n");
     let first = vault(&d, &["log", "--oneline"]).ok();
-    let id = first.lines().last().unwrap().split(' ').next().unwrap().to_string();
+    let id = first
+        .lines()
+        .last()
+        .unwrap()
+        .split(' ')
+        .next()
+        .unwrap()
+        .to_string();
     vault(&d, &["checkout", &id]).ok();
     assert_eq!(read(&d, "f"), "1\n");
 }
@@ -63,9 +76,15 @@ fn branch_delete_rules_and_tags() {
     vault(&d, &["checkout", "-b", "unmerged"]).ok();
     commit_file(&d, "g", "x\n", "only here");
     vault(&d, &["checkout", "main"]).ok();
-    assert!(vault(&d, &["branch", "-d", "merged"]).ok().contains("Deleted branch merged"));
-    assert!(vault(&d, &["branch", "-d", "unmerged"]).fail().contains("not fully merged"));
-    assert!(vault(&d, &["branch", "-d", "main"]).fail().contains("checked-out"));
+    assert!(vault(&d, &["branch", "-d", "merged"])
+        .ok()
+        .contains("Deleted branch merged"));
+    assert!(vault(&d, &["branch", "-d", "unmerged"])
+        .fail()
+        .contains("not fully merged"));
+    assert!(vault(&d, &["branch", "-d", "main"])
+        .fail()
+        .contains("checked-out"));
     vault(&d, &["branch", "-D", "unmerged"]).ok();
     assert_eq!(vault(&d, &["branch"]).ok(), "* main\n");
 
@@ -88,16 +107,23 @@ fn reset_modes() {
     commit_file(&d, "f", "two\n", "c2");
     vault(&d, &["reset", "--soft", "HEAD~1"]).ok();
     assert_eq!(read(&d, "f"), "two\n");
-    assert!(vault(&d, &["status"]).ok().contains("Changes to be committed:\n\tmodified:  f"));
+    assert!(vault(&d, &["status"])
+        .ok()
+        .contains("Changes to be committed:\n\tmodified:  f"));
     vault(&d, &["reset", "HEAD"]).ok();
     let st = vault(&d, &["status"]).ok();
-    assert!(st.contains("Changes not staged for commit:\n\tmodified:  f"), "{st}");
+    assert!(
+        st.contains("Changes not staged for commit:\n\tmodified:  f"),
+        "{st}"
+    );
     write(&d, "scratch", "keep\n");
     let out = vault(&d, &["reset", "--hard", "HEAD"]).ok();
     assert!(out.starts_with("HEAD is now at "), "{out}");
     assert_eq!(read(&d, "f"), "one\n");
     assert_eq!(read(&d, "scratch"), "keep\n");
-    assert!(vault(&d, &["reset", "--hard", "nonexistent"]).fail().contains("not found"));
+    assert!(vault(&d, &["reset", "--hard", "nonexistent"])
+        .fail()
+        .contains("not found"));
 }
 
 #[test]
@@ -106,7 +132,14 @@ fn abbreviated_ids_resolve() {
     commit_file(&d, "f", "1\n", "c1");
     commit_file(&d, "f", "2\n", "c2");
     let log = vault(&d, &["log", "--oneline"]).ok();
-    let short = log.lines().nth(1).unwrap().split(' ').next().unwrap().to_string();
+    let short = log
+        .lines()
+        .nth(1)
+        .unwrap()
+        .split(' ')
+        .next()
+        .unwrap()
+        .to_string();
     assert_eq!(short.len(), 8);
     let shown = vault(&d, &["show", &short]).ok();
     assert!(shown.contains("c1") && shown.contains("+1"), "{shown}");

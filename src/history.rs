@@ -37,7 +37,9 @@ pub fn walk(repo: &Repo, start: &[Id]) -> Result<Vec<(Id, Commit)>> {
 
 /// Is `ancestor` reachable from `descendant` (a commit counts as its own ancestor)?
 pub fn is_ancestor(repo: &Repo, ancestor: &Id, descendant: &Id) -> Result<bool> {
-    Ok(walk(repo, &[*descendant])?.iter().any(|(id, _)| id == ancestor))
+    Ok(walk(repo, &[*descendant])?
+        .iter()
+        .any(|(id, _)| id == ancestor))
 }
 
 /// Names attached to commits for display: `HEAD -> main`, `tag: v1`, branches.
@@ -98,7 +100,11 @@ pub fn log(repo: &Repo, opts: &LogOptions, out: &mut dyn Write) -> Result<usize>
         }
         let names = deco.get(&id).cloned().unwrap_or_default();
         if opts.oneline {
-            let tag = if names.is_empty() { String::new() } else { format!(" ({})", names.join(", ")) };
+            let tag = if names.is_empty() {
+                String::new()
+            } else {
+                format!(" ({})", names.join(", "))
+            };
             writeln!(out, "{}{} {}", id.short(8), tag, c.summary())?;
         } else {
             if shown > 0 {
@@ -127,7 +133,12 @@ pub fn show(repo: &Repo, spec: &str, out: &mut dyn Write) -> Result<()> {
         Kind::Commit => {
             let c = Commit::decode(&body)?;
             let deco = decorations(repo)?;
-            print_full(&id, &c, deco.get(&id).map(Vec::as_slice).unwrap_or(&[]), out)?;
+            print_full(
+                &id,
+                &c,
+                deco.get(&id).map(Vec::as_slice).unwrap_or(&[]),
+                out,
+            )?;
             let parent_files = match c.parents.first() {
                 Some(p) => tree::flatten(&repo.store, &repo.read_commit(p)?.tree)?,
                 None => FileMap::new(),
@@ -156,7 +167,12 @@ mod tests {
     fn commit_file(r: &Repo, name: &str, content: &str, msg: &str, time: i64) -> Id {
         put(r, name, content);
         stage::add(r, &r.root, &[name.to_string()]).unwrap();
-        let opts = CommitOptions { message: msg.into(), all: false, allow_empty: false, time: Some(time) };
+        let opts = CommitOptions {
+            message: msg.into(),
+            all: false,
+            allow_empty: false,
+            time: Some(time),
+        };
         stage::commit(r, &opts, &mut Vec::new()).unwrap()
     }
 
@@ -178,14 +194,40 @@ mod tests {
         let r = repo("history-log");
         commit_file(&r, "a", "1", "first commit", 1_700_000_000);
         commit_file(&r, "b", "2", "second\n\nbody text", 1_700_000_100);
-        r.write_ref("refs/tags/v1", &r.resolve("HEAD~1").unwrap()).unwrap();
-        let one = capture(|o| log(&r, &LogOptions { limit: None, oneline: true, start: "HEAD".into() }, o).map(|_| ()));
+        r.write_ref("refs/tags/v1", &r.resolve("HEAD~1").unwrap())
+            .unwrap();
+        let one = capture(|o| {
+            log(
+                &r,
+                &LogOptions {
+                    limit: None,
+                    oneline: true,
+                    start: "HEAD".into(),
+                },
+                o,
+            )
+            .map(|_| ())
+        });
         let lines: Vec<&str> = one.lines().collect();
         assert_eq!(lines.len(), 2);
         assert!(lines[0].contains("(HEAD -> main) second"), "{one}");
         assert!(lines[1].contains("(tag: v1) first commit"), "{one}");
-        let full = capture(|o| log(&r, &LogOptions { limit: Some(1), oneline: false, start: "HEAD".into() }, o).map(|_| ()));
-        assert!(full.contains("Author: Test User <test@example.com>"), "{full}");
+        let full = capture(|o| {
+            log(
+                &r,
+                &LogOptions {
+                    limit: Some(1),
+                    oneline: false,
+                    start: "HEAD".into(),
+                },
+                o,
+            )
+            .map(|_| ())
+        });
+        assert!(
+            full.contains("Author: Test User <test@example.com>"),
+            "{full}"
+        );
         assert!(full.contains("Date:   2023-11-14 22:15:00 +0000"), "{full}");
         assert!(full.contains("    second\n\n    body text\n"), "{full}");
         assert!(!full.contains("first commit"), "{full}");
@@ -196,7 +238,10 @@ mod tests {
         let r = repo("history-show");
         commit_file(&r, "f.txt", "hello\n", "add f", 1_700_000_000);
         let c = capture(|o| show(&r, "HEAD", o));
-        assert!(c.contains("add f") && c.contains("+++ b/f.txt") && c.contains("+hello"), "{c}");
+        assert!(
+            c.contains("add f") && c.contains("+++ b/f.txt") && c.contains("+hello"),
+            "{c}"
+        );
         let commit = r.read_commit(&r.resolve("HEAD").unwrap()).unwrap();
         let t = capture(|o| show(&r, &commit.tree.to_hex(), o));
         assert!(t.contains("f.txt"), "{t}");
@@ -208,6 +253,15 @@ mod tests {
     fn log_of_unborn_head_is_an_error() {
         let r = repo("history-unborn");
         let mut sink = Vec::new();
-        assert!(log(&r, &LogOptions { limit: None, oneline: false, start: "HEAD".into() }, &mut sink).is_err());
+        assert!(log(
+            &r,
+            &LogOptions {
+                limit: None,
+                oneline: false,
+                start: "HEAD".into()
+            },
+            &mut sink
+        )
+        .is_err());
     }
 }
