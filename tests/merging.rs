@@ -620,3 +620,58 @@ fn merge_ff_only_and_no_commit_flags() {
     assert_eq!(vault(&d, &["status", "-s"]).ok(), "A  t.txt\n");
     assert!(vault(&d, &["commit"]).ok().contains("Merge branch 'topic'"));
 }
+
+#[test]
+fn cherry_pick_and_revert_accept_ranges() {
+    let d = repo("pick-ranges");
+    commit_file(&d, "base.txt", "base\n", "base");
+    vault(&d, &["checkout", "-b", "topic"]).ok();
+    commit_file(&d, "one.txt", "1\n", "topic one");
+    commit_file(&d, "two.txt", "2\n", "topic two");
+    commit_file(&d, "three.txt", "3\n", "topic three");
+    vault(&d, &["checkout", "main"]).ok();
+
+    let out = vault(&d, &["cherry-pick", "topic~3..topic"]).ok();
+    for name in ["topic one", "topic two", "topic three"] {
+        assert!(out.contains(name), "{out}");
+    }
+    assert!(d.join("one.txt").exists() && d.join("three.txt").exists());
+    assert!(out.find("topic one").unwrap() < out.find("topic three").unwrap());
+
+    let undo = vault(&d, &["revert", "HEAD~2..HEAD"]).ok();
+    assert!(
+        undo.find("Revert \"topic three\"").unwrap() < undo.find("Revert \"topic two\"").unwrap(),
+        "{undo}"
+    );
+    assert!(!d.join("two.txt").exists() && !d.join("three.txt").exists());
+    assert!(d.join("one.txt").exists());
+
+    assert!(vault(&d, &["cherry-pick", "HEAD..HEAD"])
+        .ok()
+        .contains("Nothing to cherry-pick"));
+    assert_eq!(vault(&d, &["cherry-pick", "-n", "topic~3..topic"]).code, 2);
+}
+
+#[test]
+fn a_conflict_inside_a_range_stops_and_reports_the_rest() {
+    let d = repo("pick-range-conflict");
+    commit_file(&d, "f.txt", "1\n2\n3\n", "base");
+    vault(&d, &["checkout", "-b", "topic"]).ok();
+    commit_file(&d, "f.txt", "1\nTOPIC\n3\n", "topic edit");
+    commit_file(&d, "later.txt", "later\n", "topic later");
+    vault(&d, &["checkout", "main"]).ok();
+    commit_file(&d, "f.txt", "1\nMAIN\n3\n", "main edit");
+    let res = vault(&d, &["cherry-pick", "topic~2..topic"]);
+    assert_eq!(res.code, 1);
+    assert!(
+        res.stdout
+            .contains("1 more commit of topic~2..topic were not applied."),
+        "{}",
+        res.stdout
+    );
+    write(&d, "f.txt", "1\nBOTH\n3\n");
+    vault(&d, &["add", "f.txt"]).ok();
+    vault(&d, &["cherry-pick", "--continue"]).ok();
+    vault(&d, &["cherry-pick", "topic"]).ok();
+    assert!(d.join("later.txt").exists());
+}
