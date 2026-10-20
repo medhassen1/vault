@@ -18,3 +18,4 @@ jobs:
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test --all-targets
       - run: cargo build --release
+      - run: ./scripts/demo.sh target/release/vault
