@@ -320,3 +320,37 @@ fn diff_accepts_ranges_and_cached() {
     assert!(cached.contains("+staged line"), "{cached}");
     assert_eq!(cached, vault(&d, &["diff", "--staged"]).ok());
 }
+
+#[test]
+fn blame_shows_the_commit_behind_every_line() {
+    let d = repo("blame-cli");
+    commit_at(&d, "poem.txt", "roses\nviolets\n", "first", "1700000000");
+    commit_at(
+        &d,
+        "poem.txt",
+        "roses\nVIOLETS\nsugar\n",
+        "second",
+        "1700086400",
+    );
+    let out = vault(&d, &["blame", "poem.txt"]).ok();
+    let rows: Vec<&str> = out.lines().collect();
+    assert_eq!(rows.len(), 3, "{out}");
+    assert!(
+        rows[0].contains("(Test Author 2023-11-14 1) roses"),
+        "{out}"
+    );
+    assert!(
+        rows[1].contains("(Test Author 2023-11-15 2) VIOLETS"),
+        "{out}"
+    );
+    assert!(rows[2].ends_with(") sugar"), "{out}");
+    assert_ne!(rows[0][..8], rows[1][..8]);
+    assert_eq!(rows[1][..8], rows[2][..8]);
+    let older = vault(&d, &["blame", "poem.txt", "HEAD~1"]).ok();
+    assert_eq!(older.lines().count(), 2, "{older}");
+    assert_eq!(older.lines().next().unwrap()[..8], rows[0][..8]);
+    assert_eq!(vault(&d, &["blame"]).code, 2);
+    assert!(vault(&d, &["blame", "missing.txt"])
+        .fail()
+        .contains("missing.txt"));
+}
