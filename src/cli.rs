@@ -29,7 +29,8 @@ Everyday commands:
   restore [--staged] <path>...    discard working-tree edits or unstage
   clean (-n|-f) [-d]              delete untracked files
   commit -m <msg> [-a] [--amend]  record the staged snapshot
-  log [--oneline] [-n N] [rev]    show history
+  log [--oneline] [--graph] [-n N] [rev]
+                                  show history
   diff [--staged] [--stat] [rev [rev]] [-- path...]
                                   show changes as unified diffs
   show [rev]                      show a commit, tree or blob
@@ -280,7 +281,7 @@ fn cmd_commit(rest: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
 }
 
 fn cmd_log(rest: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
-    let p = parse(rest, &["-n"], &["--oneline"])?;
+    let p = parse(rest, &["-n"], &["--oneline", "--graph"])?;
     let limit = match p.value("-n") {
         Some(n) => Some(n.parse::<usize>().map_err(|_| usage("-n needs a number"))?),
         None => None,
@@ -295,6 +296,7 @@ fn cmd_log(rest: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
         &LogOptions {
             limit,
             oneline: p.flag("--oneline"),
+            graph: p.flag("--graph"),
             start,
         },
         out,

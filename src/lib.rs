@@ -19,6 +19,7 @@ pub mod diff;
 pub mod diffview;
 pub mod error;
 pub mod fileops;
+pub mod graph;
 pub mod hex;
 pub mod history;
 pub mod id;

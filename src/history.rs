@@ -43,7 +43,7 @@ pub fn is_ancestor(repo: &Repo, ancestor: &Id, descendant: &Id) -> Result<bool> 
 }
 
 /// Names attached to commits for display: `HEAD -> main`, `tag: v1`, branches.
-fn decorations(repo: &Repo) -> Result<BTreeMap<Id, Vec<String>>> {
+pub(crate) fn decorations(repo: &Repo) -> Result<BTreeMap<Id, Vec<String>>> {
     let mut map: BTreeMap<Id, Vec<String>> = BTreeMap::new();
     let head = repo.head()?;
     for (name, id) in repo.branches()? {
@@ -87,11 +87,16 @@ fn print_full(id: &Id, c: &Commit, deco: &[String], out: &mut dyn Write) -> Resu
 pub struct LogOptions {
     pub limit: Option<usize>,
     pub oneline: bool,
+    /// Draw the commit graph in the margin (always one line per commit).
+    pub graph: bool,
     pub start: String,
 }
 
 pub fn log(repo: &Repo, opts: &LogOptions, out: &mut dyn Write) -> Result<usize> {
     let start = repo.resolve(&opts.start)?;
+    if opts.graph {
+        return crate::graph::log_graph(repo, &start, opts.limit, out);
+    }
     let deco = decorations(repo)?;
     let mut shown = 0;
     for (id, c) in walk(repo, &[start])? {
@@ -203,6 +208,7 @@ mod tests {
                 &LogOptions {
                     limit: None,
                     oneline: true,
+                    graph: false,
                     start: "HEAD".into(),
                 },
                 o,
@@ -219,6 +225,7 @@ mod tests {
                 &LogOptions {
                     limit: Some(1),
                     oneline: false,
+                    graph: false,
                     start: "HEAD".into(),
                 },
                 o,
@@ -259,6 +266,7 @@ mod tests {
             &LogOptions {
                 limit: None,
                 oneline: false,
+                graph: false,
                 start: "HEAD".into()
             },
             &mut sink
