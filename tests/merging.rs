@@ -545,3 +545,59 @@ fn log_filters_follow_the_shape_of_merges() {
         .contains("Merge:"));
     assert!(vault(&d, &["show"]).ok().contains("Merge: "));
 }
+
+#[test]
+fn status_explains_operations_that_stopped() {
+    let d = conflicted("status-hints");
+    vault(&d, &["merge", "topic"]);
+    let during = vault(&d, &["status"]).ok();
+    assert!(
+        during.contains("You are in the middle of a merge."),
+        "{during}"
+    );
+    assert!(during.contains("both modified: story.txt"), "{during}");
+    write(&d, "story.txt", "fixed\n");
+    vault(&d, &["add", "story.txt"]).ok();
+    let fixed = vault(&d, &["status"]).ok();
+    assert!(
+        fixed.contains("All conflicts fixed but you are still merging."),
+        "{fixed}"
+    );
+    vault(&d, &["commit"]).ok();
+    assert!(!vault(&d, &["status"]).ok().contains("merging"));
+
+    let c = repo("status-hints-pick");
+    commit_file(&c, "f.txt", "1\n2\n3\n", "base");
+    vault(&c, &["checkout", "-b", "topic"]).ok();
+    commit_file(&c, "f.txt", "1\nT\n3\n", "topic edit");
+    vault(&c, &["checkout", "main"]).ok();
+    commit_file(&c, "f.txt", "1\nM\n3\n", "main edit");
+    vault(&c, &["cherry-pick", "topic"]);
+    let pick = vault(&c, &["status"]).ok();
+    assert!(
+        pick.contains("You are currently cherry-picking commit "),
+        "{pick}"
+    );
+    assert!(pick.contains("vault cherry-pick --continue"), "{pick}");
+    vault(&c, &["cherry-pick", "--abort"]).ok();
+    vault(&c, &["revert", "HEAD~1"]);
+    assert!(vault(&c, &["status"])
+        .ok()
+        .contains("You are currently reverting commit "));
+}
+
+#[test]
+fn status_shows_rebase_progress() {
+    let d = repo("status-hints-rebase");
+    commit_file(&d, "f.txt", "1\n2\n3\n", "base");
+    vault(&d, &["checkout", "-b", "feature"]).ok();
+    commit_file(&d, "f.txt", "1\nF\n3\n", "feature edit");
+    commit_file(&d, "g.txt", "g\n", "feature adds g");
+    vault(&d, &["checkout", "main"]).ok();
+    commit_file(&d, "f.txt", "1\nM\n3\n", "main edit");
+    vault(&d, &["checkout", "feature"]).ok();
+    vault(&d, &["rebase", "main"]);
+    let st = vault(&d, &["status"]).ok();
+    assert!(st.contains("You are rebasing onto "), "{st}");
+    assert!(st.contains("step 1 of 2"), "{st}");
+}
