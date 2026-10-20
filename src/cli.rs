@@ -222,9 +222,10 @@ fn cmd_init(rest: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
 }
 
 fn cmd_rm(rest: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
-    let p = parse(rest, &[], &["-r", "-f", "--cached"])?;
+    // `--cached` is parsed as an alias of `--staged`.
+    let p = parse(rest, &[], &["-r", "-f", "--staged"])?;
     let opts = fileops::RmOptions {
-        cached: p.flag("--cached"),
+        cached: p.flag("--staged"),
         force: p.flag("-f"),
         recursive: p.flag("-r"),
     };
