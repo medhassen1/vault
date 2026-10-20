@@ -23,7 +23,7 @@ pub const USAGE: &str = "usage: vault <command> [options]
 Everyday commands:
   init [path]                     create an empty repository
   add <path>...                   stage files (use `.` for everything)
-  status [-s]                     show staged, unstaged and untracked changes
+  status [-s] [-M]                show staged, unstaged and untracked changes
   rm [-r] [-f] [--cached] <path>...  remove tracked files
   mv <src> <dst>                  rename or move a tracked file
   restore [--staged] <path>...    discard working-tree edits or unstage
@@ -133,12 +133,13 @@ fn dispatch(argv: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
         "init" => cmd_init(rest, cwd, out),
         "add" => cmd_add(rest, cwd),
         "status" => {
-            let p = parse(rest, &[], &["-s", "--short"])?;
+            let p = parse(rest, &[], &["-s", "--short", "-M", "--renames"])?;
             let repo = open(cwd)?;
+            let renames = p.flag("-M") || p.flag("--renames");
             if p.flag("-s") || p.flag("--short") {
-                Ok(status::print_short(&repo, out)?)
+                Ok(status::print_short_opts(&repo, renames, out)?)
             } else {
-                Ok(status::print(&repo, out)?)
+                Ok(status::print_opts(&repo, renames, out)?)
             }
         }
         "rm" => cmd_rm(rest, cwd, out),

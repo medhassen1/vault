@@ -5,6 +5,7 @@ use std::io::Write;
 
 use crate::error::Result;
 use crate::refs::Head;
+use crate::rename::{self, Rename};
 use crate::repo::Repo;
 use crate::tree::{self, FileMap};
 use crate::worktree;
@@ -125,9 +126,27 @@ fn code(c: Option<Change>) -> char {
     }
 }
 
+/// Staged deletions and additions that are really moves.
+fn staged_renames(repo: &Repo) -> Result<Vec<Rename>> {
+    let index = repo.load_index()?;
+    rename::detect(&repo.store, &head_files(repo)?, &index.files)
+}
+
 /// Two-column porcelain form: `XY path` with X for the index, Y for the tree.
 pub fn print_short(repo: &Repo, out: &mut dyn Write) -> Result<()> {
-    let st = compute(repo)?;
+    print_short_opts(repo, false, out)
+}
+
+/// As [`print_short`]; with `renames`, a staged move is one `R  old -> new` row.
+pub fn print_short_opts(repo: &Repo, renames: bool, out: &mut dyn Write) -> Result<()> {
+    let mut st = compute(repo)?;
+    let moves = if renames {
+        staged_renames(repo)?
+    } else {
+        Vec::new()
+    };
+    st.staged
+        .retain(|(_, p)| !moves.iter().any(|m| &m.from == p || &m.to == p));
     let mut rows: BTreeMap<&str, (Option<Change>, Option<Change>)> = BTreeMap::new();
     for (c, p) in &st.staged {
         rows.entry(p).or_default().0 = Some(*c);
@@ -138,8 +157,15 @@ pub fn print_short(repo: &Repo, out: &mut dyn Write) -> Result<()> {
     for path in &st.unmerged {
         writeln!(out, "UU {path}")?;
     }
-    for (path, (x, y)) in rows {
-        writeln!(out, "{}{} {path}", code(x), code(y))?;
+    let mut lines: BTreeMap<String, String> = rows
+        .into_iter()
+        .map(|(path, (x, y))| (path.to_string(), format!("{}{} {path}", code(x), code(y))))
+        .collect();
+    for m in &moves {
+        lines.insert(m.to.clone(), format!("R  {} -> {}", m.from, m.to));
+    }
+    for line in lines.values() {
+        writeln!(out, "{line}")?;
     }
     for p in &st.untracked {
         writeln!(out, "?? {p}")?;
@@ -155,7 +181,19 @@ pub fn print_short_string(repo: &Repo) -> String {
 }
 
 pub fn print(repo: &Repo, out: &mut dyn Write) -> Result<()> {
-    let st = compute(repo)?;
+    print_opts(repo, false, out)
+}
+
+/// As [`print`]; with `renames`, staged moves are listed as `renamed: old -> new`.
+pub fn print_opts(repo: &Repo, renames: bool, out: &mut dyn Write) -> Result<()> {
+    let mut st = compute(repo)?;
+    let moves = if renames {
+        staged_renames(repo)?
+    } else {
+        Vec::new()
+    };
+    st.staged
+        .retain(|(_, p)| !moves.iter().any(|m| &m.from == p || &m.to == p));
     match repo.head()? {
         Head::Branch(name) => writeln!(out, "On branch {name}")?,
         Head::Detached(id) => writeln!(out, "HEAD detached at {}", id.short(8))?,
@@ -174,10 +212,21 @@ pub fn print(repo: &Repo, out: &mut dyn Write) -> Result<()> {
             writeln!(out, "\tboth modified: {p}")?;
         }
     }
-    if !st.staged.is_empty() {
+    if !st.staged.is_empty() || !moves.is_empty() {
         writeln!(out, "\nChanges to be committed:")?;
-        for (c, p) in &st.staged {
-            writeln!(out, "\t{:<10} {p}", c.label())?;
+        let mut lines: BTreeMap<String, String> = st
+            .staged
+            .iter()
+            .map(|(c, p)| (p.clone(), format!("\t{:<10} {p}", c.label())))
+            .collect();
+        for m in &moves {
+            lines.insert(
+                m.to.clone(),
+                format!("\t{:<10} {} -> {}", "renamed:", m.from, m.to),
+            );
+        }
+        for line in lines.values() {
+            writeln!(out, "{line}")?;
         }
     }
     if !st.unstaged.is_empty() {
@@ -192,7 +241,7 @@ pub fn print(repo: &Repo, out: &mut dyn Write) -> Result<()> {
             writeln!(out, "\t{p}")?;
         }
     }
-    if st.is_clean() {
+    if st.is_clean() && moves.is_empty() {
         writeln!(out, "\nnothing to commit, working tree clean")?;
     }
     Ok(())
