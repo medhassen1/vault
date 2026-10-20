@@ -97,4 +97,45 @@ mod tests {
         let more = raw_commit(&r, &[side], 5, "more");
         assert_eq!(merge_bases(&r, &merge, &more).unwrap(), [side]);
     }
+
+    /// Ancestors of `n` (including itself) computed from the plain adjacency lists.
+    fn ancestors_of(parents: &[Vec<usize>], n: usize) -> std::collections::BTreeSet<usize> {
+        let mut seen = std::collections::BTreeSet::new();
+        let mut stack = vec![n];
+        while let Some(x) = stack.pop() {
+            if seen.insert(x) {
+                stack.extend(parents[x].iter().copied());
+            }
+        }
+        seen
+    }
+
+    #[test]
+    fn matches_a_brute_force_definition_on_random_graphs() {
+        for seed in 1..=5u64 {
+            let r = repo(&format!("mb-random-{seed}"));
+            let (ids, parents) = crate::testutil::random_dag(&r, seed * 7919, 16);
+            for a in 0..ids.len() {
+                for b in a..ids.len() {
+                    let (aa, ab) = (ancestors_of(&parents, a), ancestors_of(&parents, b));
+                    let common: Vec<usize> = aa.intersection(&ab).copied().collect();
+                    let mut want: Vec<Id> = common
+                        .iter()
+                        .filter(|&&c| {
+                            !common
+                                .iter()
+                                .any(|&o| o != c && ancestors_of(&parents, o).contains(&c))
+                        })
+                        .map(|&c| ids[c])
+                        .collect();
+                    want.sort();
+                    assert_eq!(
+                        merge_bases(&r, &ids[a], &ids[b]).unwrap(),
+                        want,
+                        "seed {seed}, commits {a} and {b}"
+                    );
+                }
+            }
+        }
+    }
 }
