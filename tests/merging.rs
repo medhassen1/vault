@@ -246,15 +246,22 @@ fn pick_usage_errors() {
         .contains("no cherry-pick or revert"));
 }
 
+/// Commit at a fixed time so history ordering does not depend on the clock.
+fn commit_at(d: &std::path::Path, rel: &str, content: &str, msg: &str, time: &str) {
+    write(d, rel, content);
+    vault_at(d, Some(time), &["add", "."]).ok();
+    vault_at(d, Some(time), &["commit", "-m", msg]).ok();
+}
+
 #[test]
 fn log_graph_draws_a_merge() {
     let d = repo("graph-cli");
-    commit_file(&d, "a.txt", "a\n", "base");
+    commit_at(&d, "a.txt", "a\n", "base", "1700000000");
     vault(&d, &["checkout", "-b", "topic"]).ok();
-    commit_file(&d, "t.txt", "t\n", "topic work");
+    commit_at(&d, "t.txt", "t\n", "topic work", "1700000100");
     vault(&d, &["checkout", "main"]).ok();
-    commit_file(&d, "m.txt", "m\n", "main work");
-    vault(&d, &["merge", "topic"]).ok();
+    commit_at(&d, "m.txt", "m\n", "main work", "1700000200");
+    vault_at(&d, Some("1700000300"), &["merge", "topic"]).ok();
     let out = vault(&d, &["log", "--graph"]).ok();
     let rows: Vec<&str> = out.lines().collect();
     assert_eq!(rows.len(), 6, "{out}");
@@ -266,11 +273,11 @@ fn log_graph_draws_a_merge() {
     );
     assert_eq!(rows[1], "|\\");
     assert!(
-        rows[2].starts_with("| * ") && rows[2].contains("topic"),
+        rows[2].starts_with("* | ") && rows[2].contains("main work"),
         "{out}"
     );
     assert!(
-        rows[3].starts_with("* | ") && rows[3].contains("main work"),
+        rows[3].starts_with("| * ") && rows[3].contains("topic work"),
         "{out}"
     );
     assert_eq!(rows[4], "|/");
