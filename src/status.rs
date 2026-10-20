@@ -1,6 +1,6 @@
 //! Comparing HEAD, the index and the working tree.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 
 use crate::error::Result;
@@ -102,6 +102,34 @@ pub fn compute(repo: &Repo) -> Result<Status> {
         unstaged,
         untracked,
     })
+}
+
+fn code(c: Option<Change>) -> char {
+    match c {
+        Some(Change::Added) => 'A',
+        Some(Change::Modified) => 'M',
+        Some(Change::Deleted) => 'D',
+        None => ' ',
+    }
+}
+
+/// Two-column porcelain form: `XY path` with X for the index, Y for the tree.
+pub fn print_short(repo: &Repo, out: &mut dyn Write) -> Result<()> {
+    let st = compute(repo)?;
+    let mut rows: BTreeMap<&str, (Option<Change>, Option<Change>)> = BTreeMap::new();
+    for (c, p) in &st.staged {
+        rows.entry(p).or_default().0 = Some(*c);
+    }
+    for (c, p) in &st.unstaged {
+        rows.entry(p).or_default().1 = Some(*c);
+    }
+    for (path, (x, y)) in rows {
+        writeln!(out, "{}{} {path}", code(x), code(y))?;
+    }
+    for p in &st.untracked {
+        writeln!(out, "?? {p}")?;
+    }
+    Ok(())
 }
 
 pub fn print(repo: &Repo, out: &mut dyn Write) -> Result<()> {
@@ -227,6 +255,24 @@ mod tests {
             compute(&r).unwrap().unstaged,
             [(Change::Modified, "run.sh".to_string())]
         );
+    }
+
+    #[test]
+    fn short_format() {
+        let r = repo("status-short");
+        put(&r, "both.txt", "1");
+        put(&r, "gone.txt", "1");
+        stage::add(&r, &r.root, &args(&["."])).unwrap();
+        do_commit(&r);
+        put(&r, "both.txt", "2");
+        stage::add(&r, &r.root, &args(&["both.txt"])).unwrap();
+        put(&r, "both.txt", "3");
+        std::fs::remove_file(r.root.join("gone.txt")).unwrap();
+        put(&r, "new.txt", "n");
+        stage::add(&r, &r.root, &args(&["new.txt"])).unwrap();
+        put(&r, "loose.txt", "l");
+        let out = capture(|o| print_short(&r, o));
+        assert_eq!(out, "MM both.txt\n D gone.txt\nA  new.txt\n?? loose.txt\n");
     }
 
     #[test]
