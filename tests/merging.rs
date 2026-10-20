@@ -288,3 +288,35 @@ fn log_graph_draws_a_merge() {
     let limited = vault(&d, &["log", "--graph", "-n", "2"]).ok();
     assert_eq!(limited.lines().count(), 3, "{limited}");
 }
+
+#[test]
+fn diff_accepts_ranges_and_cached() {
+    let d = repo("diff-ranges");
+    commit_at(&d, "f.txt", "base\n", "base", "1700000000");
+    vault(&d, &["checkout", "-b", "topic"]).ok();
+    commit_at(&d, "t.txt", "topic file\n", "topic", "1700000100");
+    vault(&d, &["checkout", "main"]).ok();
+    commit_at(&d, "m.txt", "main file\n", "main", "1700000200");
+
+    let two = vault(&d, &["diff", "main..topic"]).ok();
+    assert!(
+        two.contains("+topic file") && two.contains("-main file"),
+        "{two}"
+    );
+    let three = vault(&d, &["diff", "main...topic"]).ok();
+    assert!(three.contains("+topic file"), "{three}");
+    assert!(
+        !three.contains("main file"),
+        "the merge-base form ignores main's own work:\n{three}"
+    );
+    let stat = vault(&d, &["diff", "--stat", "main...topic"]).ok();
+    assert!(stat.contains("t.txt"), "{stat}");
+    assert_eq!(vault(&d, &["diff", "topic", "topic"]).ok(), "");
+    assert!(vault(&d, &["diff", "main..nope"]).fail().contains("nope"));
+
+    write(&d, "m.txt", "main file\nstaged line\n");
+    vault(&d, &["add", "m.txt"]).ok();
+    let cached = vault(&d, &["diff", "--cached"]).ok();
+    assert!(cached.contains("+staged line"), "{cached}");
+    assert_eq!(cached, vault(&d, &["diff", "--staged"]).ok());
+}
