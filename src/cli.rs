@@ -276,7 +276,7 @@ fn cmd_commit(rest: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
         time: None,
         amend: p.flag("--amend"),
     };
-    stage::commit(&repo, &opts, out)?;
+    stage::commit(&open(cwd)?, &opts, out)?;
     Ok(())
 }
 
