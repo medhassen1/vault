@@ -30,10 +30,11 @@ environment variables) is required to commit.
 | command | effect |
 | --- | --- |
 | `vault log [--oneline] [-n N] [rev]` | newest first, with branch and tag decorations; merge commits get a `Merge:` line |
+| `vault log -p` | follow each commit with the diff it introduced |
 | `vault log --graph` | the same, one line per commit, with the history drawn in the margin |
 | `vault log --first-parent` | follow only each commit's first parent (a branch's own line) |
 | `vault log --merges` / `--no-merges` | only merge commits / skip them |
-| `vault blame <file> [rev]` | the commit, author and date that last changed each line |
+| `vault blame [-L start[,end\|,+n]] <file> [rev]` | the commit, author and date that last changed each line; `-L` limits the lines |
 | `vault show [rev]` | commit plus diff, a tree listing, or a blob's bytes |
 | `vault diff` | working tree against the index |
 | `vault diff --staged [rev]` | index against HEAD (or `rev`) |
@@ -41,6 +42,7 @@ environment variables) is required to commit.
 | `vault diff A..B` | the same as `vault diff A B` |
 | `vault diff A...B` | what B changed since it diverged from A (against their merge base) |
 | `vault diff ... --stat` | per-file counts instead of patches |
+| `vault diff ... --name-only` / `--name-status` | only the changed paths, optionally with `A`/`M`/`D` |
 | `vault diff ... -M` | show a deleted and an added file that look alike as one rename |
 | `vault diff ... -- <path>...` | limit to paths |
 
@@ -67,6 +69,7 @@ and `~N` / `^` suffixes such as `HEAD~2`.
 | `vault merge <rev>` | fast-forward when HEAD is an ancestor, otherwise a true merge |
 | `vault merge --no-ff -m <msg> <rev>` | always create a merge commit |
 | `vault merge --ff-only <rev>` | refuse unless it can fast-forward |
+| `vault merge --squash <rev>` | stage the combined changes of the branch without recording a merge; `vault commit` then makes one ordinary commit with a prepared message |
 | `vault merge --no-commit <rev>` | merge and stage the result, then stop; `vault commit` finishes |
 | `vault merge --continue` / `--abort` | finish a merge that stopped on conflicts / put everything back |
 | `vault cherry-pick [-n] <rev>` | apply the change a commit made onto HEAD (`-n`: stage only) |
@@ -74,6 +77,7 @@ and `~N` / `^` suffixes such as `HEAD~2`.
 | `vault cherry-pick A..B` / `revert A..B` | every non-merge commit in the range, oldest first (newest first for revert) |
 | `vault cherry-pick` / `revert` `--continue` / `--abort` | resume or give up after a conflict |
 | `vault rebase <upstream>` | replay this branch's commits on top of `upstream` |
+| `vault rebase --onto <newbase> <upstream>` | replay only the commits after `upstream` on top of `newbase` |
 | `vault rebase --continue` / `--skip` / `--abort` | resume, drop the conflicting commit, or restore the branch |
 | `vault stash [push [-m msg]]` | shelve changes to tracked files and clean the tree |
 | `vault stash list` / `show [n]` | list entries / show one as a diff |

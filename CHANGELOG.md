@@ -23,6 +23,7 @@
   `checkout --ours/--theirs`.
 - Diff ranges (`A..B`, `A...B`), `diff --cached`, and similarity-based rename detection in
   `diff -M`, `status -M` and during merges (edits follow renames).
+- `merge --squash`, `rebase --onto`, `blame -L`, `log -p`, and `diff --name-only` / `--name-status`.
 - `status` explains merges, cherry-picks, reverts and rebases that stopped part way.
 - Randomised tests for the text merge, merge bases, graph drawing and blame; end-to-end tests
   for conflicts; `scripts/demo_merge.sh` run in CI.

@@ -116,6 +116,7 @@ aborted.
 | `MERGE_MSG` | message for the pending commit (merge, cherry-pick, revert) | those commands |
 | `CHERRY_PICK_HEAD` / `REVERT_HEAD` | hex id of the commit being picked or reverted | `cherry-pick`, `revert`, `rebase` |
 | `rebase/` | a directory: `head-name` (branch, or `detached`), `orig-head`, `onto`, `total`, and `todo` (one hex id per line, oldest first) | `rebase` |
+| `SQUASH_MSG` | message prepared for the next commit (no second parent is recorded) | `merge --squash` |
 | `stash` | one hex id per line, newest first | `stash` |
 
 A stash entry is an ordinary commit object: its tree holds the tracked files
