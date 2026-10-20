@@ -66,3 +66,19 @@ fn many_files_and_directories() {
     vault(&d, &["reset", "--hard"]).ok();
     assert!(d.join("dir0/sub0").exists());
 }
+
+#[test]
+fn identical_files_share_one_object() {
+    let d = repo("dedup");
+    for name in ["a", "b", "c", "nested/d"] {
+        write(&d, name, "exactly the same bytes\n");
+    }
+    vault(&d, &["add", "."]).ok();
+    vault(&d, &["commit", "-m", "copies"]).ok();
+    let ids: std::collections::BTreeSet<String> = vault(&d, &["ls-tree", "-r", "HEAD"])
+        .ok()
+        .lines()
+        .map(|l| l.split_whitespace().nth(2).unwrap().to_string())
+        .collect();
+    assert_eq!(ids.len(), 1, "four copies, one blob");
+}
