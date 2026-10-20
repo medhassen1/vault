@@ -433,4 +433,32 @@ mod tests {
         assert_eq!(clear(&r).unwrap(), 2);
         assert_eq!(list(&r, &mut Vec::new()).unwrap(), 0);
     }
+
+    #[test]
+    fn stashing_is_refused_while_conflicts_are_unresolved() {
+        use crate::index::Conflict;
+        let r = base("stash-conflicted");
+        let mut index = r.load_index().unwrap();
+        let entry = index.files["a.txt"];
+        index.set_conflict(
+            "a.txt",
+            Conflict {
+                base: Some(entry),
+                ours: Some(entry),
+                theirs: Some(entry),
+            },
+        );
+        r.save_index(&index).unwrap();
+        let err = push(&r, None, Some(200), &mut Vec::new()).unwrap_err();
+        assert!(err.to_string().contains("unresolved conflicts"), "{err}");
+        assert_eq!(list(&r, &mut Vec::new()).unwrap(), 0);
+    }
+
+    #[test]
+    fn stashing_needs_a_first_commit() {
+        let r = repo("stash-unborn");
+        put(&r, "a.txt", "x\n");
+        let err = push(&r, None, Some(200), &mut Vec::new()).unwrap_err();
+        assert!(err.to_string().contains("no commits yet"), "{err}");
+    }
 }
