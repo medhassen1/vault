@@ -35,6 +35,8 @@ Everyday commands:
                                   show changes as unified diffs
   show [rev]                      show a commit, tree or blob
   branch [name [start]]           list or create branches (-d/-D name deletes)
+  branch (--merged|--no-merged) [rev]
+                                  list branches by whether rev contains them
   checkout [-b name] <target>     switch branch or commit
   checkout (--ours|--theirs) <path>...
                                   take one side of a merge conflict
@@ -479,8 +481,16 @@ fn cmd_cat_file(rest: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
 }
 
 fn cmd_branch(rest: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
-    let p = parse(rest, &[], &["-d", "-D", "-l"])?;
+    let p = parse(rest, &[], &["-d", "-D", "-l", "--merged", "--no-merged"])?;
     let repo = open(cwd)?;
+    if p.flag("--merged") || p.flag("--no-merged") {
+        if p.flag("--merged") && p.flag("--no-merged") {
+            return Err(usage("--merged and --no-merged cannot be combined"));
+        }
+        let target = p.positional.first().map(String::as_str).unwrap_or("HEAD");
+        branches::list_branches_by_merge(&repo, target, p.flag("--merged"), out)?;
+        return Ok(());
+    }
     if p.flag("-d") || p.flag("-D") {
         if p.positional.is_empty() {
             return Err(usage("branch -d needs a branch name"));

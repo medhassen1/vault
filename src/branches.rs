@@ -26,6 +26,28 @@ pub fn list_branches(repo: &Repo, out: &mut dyn Write) -> Result<()> {
     Ok(())
 }
 
+/// List only branches whose tip is (`merged`) or is not (`!merged`) already
+/// contained in `target`; branches without commits are skipped.
+pub fn list_branches_by_merge(
+    repo: &Repo,
+    target: &str,
+    merged: bool,
+    out: &mut dyn Write,
+) -> Result<usize> {
+    let target = repo.resolve(target)?;
+    let head = repo.head()?;
+    let mut shown = 0;
+    for (name, tip) in repo.branches()? {
+        if history::is_ancestor(repo, &tip, &target)? != merged {
+            continue;
+        }
+        let current = head == Head::Branch(name.clone());
+        writeln!(out, "{} {name}", if current { '*' } else { ' ' })?;
+        shown += 1;
+    }
+    Ok(shown)
+}
+
 pub fn create_branch(repo: &Repo, name: &str, start: &str) -> Result<Id> {
     check_ref_name(name)?;
     let full = format!("refs/heads/{name}");
