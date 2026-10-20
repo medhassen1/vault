@@ -120,3 +120,17 @@ fn commit_dates_are_recorded_in_utc() {
     let log = vault(&d, &["log"]).ok();
     assert!(log.contains("Date:   2023-11-14 22:13:20 +0000"), "{log}");
 }
+
+#[test]
+fn log_follows_history_after_reset_and_branch_switch() {
+    let d = repo("log-history");
+    for i in 1..=4 {
+        commit_file(&d, "f", &format!("{i}\n"), &format!("commit {i}"));
+    }
+    vault(&d, &["branch", "tip"]).ok();
+    vault(&d, &["reset", "--hard", "HEAD~2"]).ok();
+    assert_eq!(vault(&d, &["log", "--oneline"]).ok().lines().count(), 2);
+    assert_eq!(vault(&d, &["log", "--oneline", "tip"]).ok().lines().count(), 4);
+    assert_eq!(vault(&d, &["log", "--oneline", "-n", "3", "tip"]).ok().lines().count(), 3);
+    assert!(vault(&d, &["log", "-n", "many"]).code == 2);
+}
