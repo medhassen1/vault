@@ -260,4 +260,41 @@ mod tests {
         assert_eq!(commit_rows.len(), 6);
         assert!(rows[0].starts_with("* tip"));
     }
+
+    #[test]
+    fn random_graphs_draw_every_commit_once_children_first() {
+        for seed in 1..=15u64 {
+            let r = repo(&format!("graph-random-{seed}"));
+            let (ids, parents) = crate::testutil::random_dag(&r, seed * 104_729, 14);
+            // Start from a commit that reaches the most history: the last one.
+            let tip = *ids.last().unwrap();
+            let commits = topological(&r, &[tip]).unwrap();
+            let rows = draw(&commits, &|_, c| c.summary().to_string());
+            let mut position = std::collections::HashMap::new();
+            for (row, line) in rows.iter().enumerate() {
+                if line.contains('*') {
+                    let label = line.rsplit(' ').next().unwrap().to_string();
+                    assert!(
+                        position.insert(label, row).is_none(),
+                        "seed {seed}: drawn twice"
+                    );
+                }
+            }
+            assert_eq!(position.len(), commits.len(), "seed {seed}");
+            for (child, ps) in parents.iter().enumerate() {
+                let Some(&at) = position.get(&format!("c{child}")) else {
+                    continue; // not reachable from the tip
+                };
+                for p in ps {
+                    assert!(
+                        position[&format!("c{p}")] > at,
+                        "seed {seed}: parent c{p} drawn above child c{child}"
+                    );
+                }
+            }
+            for line in &rows {
+                assert!(!line.ends_with(' '), "no trailing spaces: {line:?}");
+            }
+        }
+    }
 }
