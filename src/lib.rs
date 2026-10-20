@@ -35,6 +35,7 @@ pub mod opstate;
 pub mod pick;
 pub mod rebase;
 pub mod refs;
+pub mod rename;
 pub mod repo;
 pub mod sha256;
 pub mod stage;
