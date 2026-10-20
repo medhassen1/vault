@@ -18,6 +18,7 @@ pub fn cmd_merge(rest: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
             "--no-ff",
             "--ff-only",
             "--no-commit",
+            "--squash",
             "--abort",
             "--continue",
         ],
@@ -39,6 +40,7 @@ pub fn cmd_merge(rest: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
         no_ff: p.flag("--no-ff"),
         ff_only: p.flag("--ff-only"),
         no_commit: p.flag("--no-commit"),
+        squash: p.flag("--squash"),
         message: p.value("-m").map(str::to_string),
         time: None,
     };

@@ -44,7 +44,7 @@ Everyday commands:
   merge-base --is-ancestor <a> <b>  exit 0 if a is an ancestor of b
   reset [--soft|--mixed|--hard] [rev]
                                   move the current branch
-  merge [--no-ff|--ff-only] [--no-commit] [-m msg] <rev>
+  merge [--no-ff|--ff-only|--squash] [--no-commit] [-m msg] <rev>
                                   join another line of history into this one
   merge (--continue | --abort)    finish or give up a merge that stopped
   rebase [--onto <newbase>] <upstream>
@@ -302,7 +302,9 @@ fn cmd_add(rest: &[String], cwd: &Path) -> Outcome {
 fn cmd_commit(rest: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
     let p = parse(rest, &["-m"], &["-a", "--allow-empty", "--amend"])?;
     let merging = Repo::discover(cwd)
-        .map(|r| r.state_exists(crate::opstate::MERGE_HEAD))
+        .map(|r| {
+            r.state_exists(crate::opstate::MERGE_HEAD) || r.state_exists(crate::opstate::SQUASH_MSG)
+        })
         .unwrap_or(false);
     if p.values("-m").is_empty() && !p.flag("--amend") && !merging {
         return Err(usage("commit needs a message: -m <message>"));
