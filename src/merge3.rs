@@ -257,4 +257,147 @@ mod tests {
         assert!(is_binary(b"abc\0def"));
         assert!(!is_binary(b"plain text\n"));
     }
+
+    /// Tiny deterministic generator so failures are reproducible.
+    struct Rng(u64);
+
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+        fn below(&mut self, n: u64) -> u64 {
+            self.next() % n
+        }
+    }
+
+    fn join(lines: &[String]) -> String {
+        lines.iter().map(|l| format!("{l}\n")).collect()
+    }
+
+    #[test]
+    fn identity_laws_hold_for_random_texts() {
+        let mut rng = Rng(0x1234_5678_9abc_def1);
+        for _ in 0..200 {
+            let n = rng.below(20) as usize;
+            let base: Vec<String> = (0..n).map(|i| format!("base {i}")).collect();
+            let mut changed = Vec::new();
+            for l in &base {
+                if rng.below(4) == 0 {
+                    continue; // dropped line
+                }
+                changed.push(if rng.below(3) == 0 {
+                    format!("{l}!")
+                } else {
+                    l.clone()
+                });
+            }
+            let (b, x) = (join(&base), join(&changed));
+            assert_eq!(
+                m(&b, &x, &b),
+                Merged {
+                    text: x.clone(),
+                    conflicts: 0
+                }
+            );
+            assert_eq!(
+                m(&b, &b, &x),
+                Merged {
+                    text: x.clone(),
+                    conflicts: 0
+                }
+            );
+            assert_eq!(
+                m(&x, &x, &x),
+                Merged {
+                    text: x.clone(),
+                    conflicts: 0
+                }
+            );
+            assert_eq!(
+                m(&b, &x, &x),
+                Merged {
+                    text: x.clone(),
+                    conflicts: 0
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn well_separated_edits_always_merge_cleanly_in_both_directions() {
+        let mut rng = Rng(0x0dd_ba11_cafe);
+        for case in 0..200 {
+            let n = 12 + rng.below(30) as usize;
+            let base: Vec<String> = (0..n).map(|i| format!("line {i}")).collect();
+            let mut ours = base.clone();
+            let mut theirs = base.clone();
+            let mut want = base.clone();
+            for i in 0..n {
+                if rng.below(2) == 0 {
+                    continue;
+                }
+                // Ours edits positions 0, 6, 12...; theirs edits 3, 9, 15...
+                if i % 6 == 0 {
+                    ours[i] = format!("ours {i}");
+                    want[i] = ours[i].clone();
+                } else if i % 6 == 3 {
+                    theirs[i] = format!("theirs {i}");
+                    want[i] = theirs[i].clone();
+                }
+            }
+            let (b, o, t, w) = (join(&base), join(&ours), join(&theirs), join(&want));
+            assert_eq!(
+                m(&b, &o, &t),
+                Merged {
+                    text: w.clone(),
+                    conflicts: 0
+                },
+                "case {case}"
+            );
+            let swapped = merge(
+                &b,
+                &t,
+                &o,
+                &Labels {
+                    ours: "t",
+                    theirs: "o",
+                },
+            );
+            assert_eq!(
+                swapped,
+                Merged {
+                    text: w,
+                    conflicts: 0
+                },
+                "case {case} swapped"
+            );
+        }
+    }
+
+    #[test]
+    fn conflicts_are_symmetric_in_count() {
+        let mut rng = Rng(99);
+        for _ in 0..100 {
+            let n = 5 + rng.below(10) as usize;
+            let base: Vec<String> = (0..n).map(|i| format!("l{i}")).collect();
+            let edit = |rng: &mut Rng, tag: &str| {
+                let mut v = base.clone();
+                for line in v.iter_mut() {
+                    if rng.below(3) == 0 {
+                        *line = format!("{tag}-{line}");
+                    }
+                }
+                v
+            };
+            let (o, t) = (edit(&mut rng, "o"), edit(&mut rng, "t"));
+            let (b, o, t) = (join(&base), join(&o), join(&t));
+            let ab = m(&b, &o, &t);
+            let ba = merge(&b, &t, &o, &L);
+            assert_eq!(ab.conflicts, ba.conflicts);
+            assert_eq!(ab.text.matches("<<<<<<<").count(), ab.conflicts);
+        }
+    }
 }
