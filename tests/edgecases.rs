@@ -96,3 +96,17 @@ fn ignored_directory_patterns_apply_at_depth() {
     vault(&d, &["add", "."]).ok();
     assert_eq!(vault(&d, &["ls-files"]).ok(), ".vaultignore\nweb/app.js\nweb/dist/keep.js\n");
 }
+
+#[test]
+fn file_replaced_by_directory_and_back() {
+    let d = repo("file-dir");
+    commit_file(&d, "thing", "i am a file\n", "file");
+    vault(&d, &["checkout", "-b", "dirs"]).ok();
+    vault(&d, &["rm", "thing"]).ok();
+    commit_file(&d, "thing/inner.txt", "now a directory\n", "directory");
+    vault(&d, &["checkout", "main"]).ok();
+    assert_eq!(read(&d, "thing"), "i am a file\n");
+    vault(&d, &["checkout", "dirs"]).ok();
+    assert_eq!(read(&d, "thing/inner.txt"), "now a directory\n");
+    assert_eq!(vault(&d, &["status", "-s"]).ok(), "");
+}
