@@ -170,6 +170,9 @@ pub fn commit(repo: &Repo, opts: &CommitOptions, out: &mut dyn Write) -> Result<
         repo.clear_state(opstate::MERGE_HEAD)?;
         repo.clear_state(opstate::MERGE_MSG)?;
     }
+    // A manual commit also finishes a stopped cherry-pick or revert.
+    repo.clear_state(opstate::CHERRY_PICK_HEAD)?;
+    repo.clear_state(opstate::REVERT_HEAD)?;
     let label = match repo.head()? {
         crate::refs::Head::Branch(b) => b,
         crate::refs::Head::Detached(_) => "detached HEAD".to_string(),
