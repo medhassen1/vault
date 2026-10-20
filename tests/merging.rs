@@ -81,7 +81,7 @@ fn conflict_resolve_and_commit_without_a_message() {
         "{err}"
     );
     let err = vault(&d, &["checkout", "topic"]).fail();
-    assert!(err.contains("unmerged paths"), "{err}");
+    assert!(err.contains("merge is in progress"), "{err}");
 
     write(&d, "story.txt", "intro\nBOTH middles\nend\n");
     vault(&d, &["add", "story.txt"]).ok();

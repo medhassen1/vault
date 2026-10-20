@@ -64,7 +64,10 @@ fn rebase_conflict_then_continue() {
     assert!(res.stdout.contains("rebase --continue"), "{}", res.stdout);
     assert!(vault(&d, &["checkout", "main"])
         .fail()
-        .contains("unmerged paths"));
+        .contains("rebase is in progress"));
+    assert!(vault(&d, &["reset", "--hard"])
+        .fail()
+        .contains("rebase --abort"));
     assert!(vault(&d, &["rebase", "--continue"])
         .fail()
         .contains("unresolved conflicts"));
