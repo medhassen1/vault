@@ -7,6 +7,7 @@ use std::path::Path;
 use crate::cli::{open, parse, usage, Fail, Outcome};
 use crate::merge::{self, MergeOptions, MergeResult};
 use crate::pick::{self, Kind, PickOptions, PickResult};
+use crate::rebase::{self, RebaseOptions, RebaseResult};
 use crate::stash::{self, Applied};
 
 pub fn cmd_merge(rest: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
@@ -118,5 +119,40 @@ pub fn cmd_stash(rest: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
             Ok(())
         }
         other => Err(usage(&format!("unknown stash command {other:?}"))),
+    }
+}
+
+pub fn cmd_rebase(rest: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
+    let p = parse(rest, &[], &["--continue", "--abort", "--skip"])?;
+    let repo = open(cwd)?;
+    let opts = RebaseOptions { time: None };
+    let result = if p.flag("--abort") {
+        rebase::abort_rebase(&repo, out)?;
+        return Ok(());
+    } else if p.flag("--continue") {
+        rebase::continue_rebase(&repo, &opts, out)?
+    } else if p.flag("--skip") {
+        rebase::skip_rebase(&repo, &opts, out)?
+    } else {
+        let [upstream] = p.positional.as_slice() else {
+            return Err(usage("rebase needs exactly one upstream revision"));
+        };
+        rebase::rebase(&repo, upstream, &opts, out)?
+    };
+    match result {
+        RebaseResult::Conflicted(id, paths) => {
+            writeln!(
+                out,
+                "CONFLICT while replaying {}: {}",
+                id.short(8),
+                paths.join(", ")
+            )?;
+            writeln!(
+                out,
+                "Resolve, `vault add`, then `vault rebase --continue` (or --skip / --abort)."
+            )?;
+            Err(Fail::Stopped)
+        }
+        _ => Ok(()),
     }
 }
