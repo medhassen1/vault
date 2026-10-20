@@ -82,3 +82,17 @@ fn identical_files_share_one_object() {
         .collect();
     assert_eq!(ids.len(), 1, "four copies, one blob");
 }
+
+#[test]
+fn ignored_directory_patterns_apply_at_depth() {
+    let d = repo("ignore-depth");
+    write(&d, ".vaultignore", "node_modules/\n/dist\n*.tmp\n");
+    write(&d, "node_modules/pkg/index.js", "x");
+    write(&d, "web/node_modules/pkg/index.js", "x");
+    write(&d, "dist/bundle.js", "x");
+    write(&d, "web/dist/keep.js", "x");
+    write(&d, "web/cache.tmp", "x");
+    write(&d, "web/app.js", "x");
+    vault(&d, &["add", "."]).ok();
+    assert_eq!(vault(&d, &["ls-files"]).ok(), ".vaultignore\nweb/app.js\nweb/dist/keep.js\n");
+}
