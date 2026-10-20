@@ -79,6 +79,36 @@ pub(crate) fn commits_to_replay(repo: &Repo, head: &Id, upstream: &Id) -> Result
     Ok(ids)
 }
 
+/// `rebase --onto <newbase> <upstream>`: replay the commits that are in HEAD
+/// but not in `upstream` on top of `newbase`.
+pub fn rebase_onto(
+    repo: &Repo,
+    newbase: &str,
+    upstream: &str,
+    opts: &RebaseOptions,
+    out: &mut dyn Write,
+) -> Result<RebaseResult> {
+    repo.ensure_no_operation()?;
+    let head = repo
+        .head_commit()?
+        .ok_or_else(|| Error::invalid("cannot rebase: the current branch has no commits yet"))?;
+    let (onto, _) = repo.resolve_commit(newbase)?;
+    let (exclude, _) = repo.resolve_commit(upstream)?;
+    apply::ensure_clean_tracked(repo)?;
+    let todo = commits_to_replay(repo, &head, &exclude)?;
+    if todo.is_empty() {
+        writeln!(
+            out,
+            "No commits to replay; moving the branch to {}.",
+            onto.short(8)
+        )?;
+        switch::switch_tree(repo, &onto)?;
+        repo.advance_head(&onto)?;
+        return Ok(RebaseResult::FastForward(onto));
+    }
+    begin(repo, &head, &onto, &todo, opts, out)
+}
+
 /// A short description of a stopped rebase for `status`, if one is running.
 pub fn progress_line(repo: &Repo) -> Option<String> {
     let onto = read_file(repo, "onto").ok()?;
@@ -130,6 +160,18 @@ pub fn rebase(
         return Ok(RebaseResult::UpToDate);
     }
 
+    begin(repo, &head, &onto, &todo, opts, out)
+}
+
+/// Record the todo list, move HEAD to `onto` and start replaying.
+fn begin(
+    repo: &Repo,
+    head: &Id,
+    onto: &Id,
+    todo: &[Id],
+    opts: &RebaseOptions,
+    out: &mut dyn Write,
+) -> Result<RebaseResult> {
     let head_name = match repo.head()? {
         Head::Branch(name) => name,
         Head::Detached(_) => "detached".to_string(),
@@ -139,13 +181,13 @@ pub fn rebase(
     write_file(repo, "orig-head", &format!("{head}\n"))?;
     write_file(repo, "onto", &format!("{onto}\n"))?;
     write_file(repo, "total", &format!("{}\n", todo.len()))?;
-    write_todo(repo, &todo)?;
+    write_todo(repo, todo)?;
 
-    if let Err(e) = switch::switch_tree(repo, &onto) {
+    if let Err(e) = switch::switch_tree(repo, onto) {
         let _ = fs::remove_dir_all(dir(repo));
         return Err(e);
     }
-    repo.set_head_detached(&onto)?;
+    repo.set_head_detached(onto)?;
     run(repo, opts, out)
 }
 
@@ -534,5 +576,51 @@ mod tests {
         assert!(!r.dir.join(REBASE_DIR).exists());
         let empty = repo("rebase-unborn");
         assert!(rebase(&empty, "main", &at(300), &mut Vec::new()).is_err());
+    }
+
+    #[test]
+    fn onto_transplants_a_range_of_commits() {
+        // base -> topic1 -> topic2 -> feature1 -> feature2; move the feature
+        // commits (but not topic's) onto main.
+        let r = repo("rebase-onto");
+        commit_files(&r, &[("a.txt", "1\n")], "base", 100);
+        branches::create_branch(&r, "topic", "HEAD").unwrap();
+        go(&r, "topic");
+        commit_files(&r, &[("t1.txt", "t1\n")], "topic one", 110);
+        commit_files(&r, &[("t2.txt", "t2\n")], "topic two", 120);
+        branches::create_branch(&r, "feature", "HEAD").unwrap();
+        go(&r, "feature");
+        commit_files(&r, &[("f1.txt", "f1\n")], "feature one", 130);
+        commit_files(&r, &[("f2.txt", "f2\n")], "feature two", 140);
+        go(&r, "main");
+        commit_files(&r, &[("m.txt", "m\n")], "main work", 150);
+        go(&r, "feature");
+
+        let res = rebase_onto(&r, "main", "topic", &at(300), &mut Vec::new()).unwrap();
+        assert!(matches!(res, RebaseResult::Done(_)), "{res:?}");
+        assert_eq!(
+            summaries(&r, 4),
+            ["feature two", "feature one", "main work", "base"]
+        );
+        assert!(r.root.join("m.txt").exists() && r.root.join("f2.txt").exists());
+        assert!(
+            !r.root.join("t1.txt").exists(),
+            "topic's commits stay behind"
+        );
+        assert_eq!(r.head().unwrap(), Head::Branch("feature".into()));
+    }
+
+    #[test]
+    fn onto_with_nothing_to_replay_moves_the_branch() {
+        let r = diverged("rebase-onto-empty");
+        let target = r.resolve("main").unwrap();
+        let mut out = Vec::new();
+        // feature~0 is excluded entirely when upstream is feature itself.
+        let res = rebase_onto(&r, "main", "feature", &at(300), &mut out).unwrap();
+        assert_eq!(res, RebaseResult::FastForward(target));
+        assert_eq!(r.head_commit().unwrap(), Some(target));
+        assert!(String::from_utf8(out)
+            .unwrap()
+            .contains("No commits to replay"));
     }
 }
