@@ -74,6 +74,10 @@ author Name <email> <unix seconds>
 <message, ending in a newline>
 ```
 
+A merge commit has two `parent` lines: the branch that was merged into
+first, the merged-in commit second. `log --first-parent` follows only the
+first.
+
 ## Index
 
 Text, one line per staged file, sorted by path:
@@ -84,6 +88,44 @@ Text, one line per staged file, sorted by path:
 
 The path is everything after the second space, so it may contain spaces but
 not newlines. The file is replaced atomically through `index.lock`.
+
+### Unmerged paths
+
+A path whose merge could not be settled is *not* listed as a staged file.
+After all staged lines come zero or more conflict lines:
+
+```
+U <base> <ours> <theirs> <path>
+```
+
+Each of the three fields is `-` (that side has no such file) or
+`<octal mode>:<64 hex id>`. They correspond to stages 1, 2 and 3 in Git.
+Staging a path (`add`, `rm`) removes its conflict line. Older indexes without
+`U` lines load unchanged. While any conflict line exists, `commit` and
+`checkout` refuse to run.
+
+## Operation state
+
+Operations that can stop part way keep small text files directly inside
+`.vault/`. All of them are removed when the operation finishes or is
+aborted.
+
+| file | contents | written by |
+| --- | --- | --- |
+| `MERGE_HEAD` | hex id of the commit being merged in | `merge` |
+| `MERGE_MSG` | message for the pending commit (merge, cherry-pick, revert) | those commands |
+| `CHERRY_PICK_HEAD` / `REVERT_HEAD` | hex id of the commit being picked or reverted | `cherry-pick`, `revert`, `rebase` |
+| `rebase/` | a directory: `head-name` (branch, or `detached`), `orig-head`, `onto`, `total`, and `todo` (one hex id per line, oldest first) | `rebase` |
+| `stash` | one hex id per line, newest first | `stash` |
+
+A stash entry is an ordinary commit object: its tree holds the tracked files
+as they were in the working tree, its parent is the HEAD it was taken on,
+and its message reads `WIP on <branch>: <id> <summary>` or
+`On <branch>: <message>`.
+
+`merge` also writes dangling "virtual" commits (message `virtual merge base`)
+when two commits have more than one best common ancestor; they are never
+referenced by any ref.
 
 ## Refs
 
