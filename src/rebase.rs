@@ -79,6 +79,20 @@ fn commits_to_replay(repo: &Repo, head: &Id, upstream: &Id) -> Result<Vec<Id>> {
     Ok(ids)
 }
 
+/// A short description of a stopped rebase for `status`, if one is running.
+pub fn progress_line(repo: &Repo) -> Option<String> {
+    let onto = read_file(repo, "onto").ok()?;
+    let total: usize = read_file(repo, "total").ok()?.trim().parse().ok()?;
+    let left = read_todo(repo).ok()?.len();
+    let onto = Id::from_hex(onto.trim()).ok()?;
+    Some(format!(
+        "You are rebasing onto {}: step {} of {total}.\n  (fix conflicts, then `vault rebase --continue`; \
+         or `vault rebase --skip` / `vault rebase --abort`)",
+        onto.short(8),
+        total - left + 1
+    ))
+}
+
 /// Start rebasing the current branch onto `spec`.
 pub fn rebase(
     repo: &Repo,

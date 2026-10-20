@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 
 use crate::error::Result;
+use crate::opstate;
 use crate::refs::Head;
 use crate::rename::{self, Rename};
 use crate::repo::Repo;
@@ -126,6 +127,34 @@ fn code(c: Option<Change>) -> char {
     }
 }
 
+/// What `status` says about an operation that has stopped part way.
+fn operation_hint(repo: &Repo, st: &Status) -> Result<Option<String>> {
+    if let Some(line) = crate::rebase::progress_line(repo) {
+        return Ok(Some(line));
+    }
+    if repo.state_exists(opstate::MERGE_HEAD) {
+        return Ok(Some(if st.unmerged.is_empty() {
+            "All conflicts fixed but you are still merging.\n  (use `vault commit` to conclude the merge)"
+                .to_string()
+        } else {
+            "You are in the middle of a merge.\n  (use `vault merge --abort` to give up)"
+                .to_string()
+        }));
+    }
+    for (marker, command, verb) in [
+        (opstate::CHERRY_PICK_HEAD, "cherry-pick", "cherry-picking"),
+        (opstate::REVERT_HEAD, "revert", "reverting"),
+    ] {
+        if let Some(id) = repo.read_state_id(marker)? {
+            return Ok(Some(format!(
+                "You are currently {verb} commit {}.\n  (fix conflicts, `vault add` them, then `vault {command} --continue`)",
+                id.short(8)
+            )));
+        }
+    }
+    Ok(None)
+}
+
 /// Staged deletions and additions that are really moves.
 fn staged_renames(repo: &Repo) -> Result<Vec<Rename>> {
     let index = repo.load_index()?;
@@ -200,6 +229,9 @@ pub fn print_opts(repo: &Repo, renames: bool, out: &mut dyn Write) -> Result<()>
     }
     if repo.head_commit()?.is_none() {
         writeln!(out, "\nNo commits yet")?;
+    }
+    if let Some(hint) = operation_hint(repo, &st)? {
+        writeln!(out, "{hint}")?;
     }
     if !st.unmerged.is_empty() {
         writeln!(out, "\nYou have unmerged paths.")?;
