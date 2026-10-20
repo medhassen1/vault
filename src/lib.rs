@@ -12,6 +12,7 @@ pub mod apply;
 pub mod args;
 pub mod branches;
 pub mod cli;
+pub mod cli_ops;
 pub mod commit;
 pub mod compress;
 pub mod diff;

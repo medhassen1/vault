@@ -5,6 +5,7 @@ use std::path::Path;
 
 use crate::args::{self, Parsed};
 use crate::branches;
+use crate::cli_ops;
 use crate::diffview::{self, Snapshot};
 use crate::error::Error;
 use crate::fileops;
@@ -36,6 +37,8 @@ Everyday commands:
   checkout [-b name] <target>     switch branch or commit
   reset [--soft|--mixed|--hard] [rev]
                                   move the current branch
+  merge [--no-ff] [-m msg] <rev>  join another line of history into this one
+  merge (--continue | --abort)    finish or give up a merge that stopped
   tag [name [rev]]                list or create tags (-d name deletes)
   config [key [value]]            read or write configuration (--list)
 
@@ -50,6 +53,9 @@ Plumbing:
 pub enum Fail {
     Usage(String),
     Error(Error),
+    /// The command stopped part way (for example on merge conflicts) and has
+    /// already explained itself on stdout; exit with status 1.
+    Stopped,
 }
 
 impl From<Error> for Fail {
@@ -70,17 +76,21 @@ impl From<args::ArgError> for Fail {
     }
 }
 
-type Outcome = std::result::Result<(), Fail>;
+pub(crate) type Outcome = std::result::Result<(), Fail>;
 
-fn usage(msg: &str) -> Fail {
+pub(crate) fn usage(msg: &str) -> Fail {
     Fail::Usage(msg.to_string())
 }
 
-fn parse(rest: &[String], values: &[&str], flags: &[&str]) -> std::result::Result<Parsed, Fail> {
+pub(crate) fn parse(
+    rest: &[String],
+    values: &[&str],
+    flags: &[&str],
+) -> std::result::Result<Parsed, Fail> {
     Ok(args::parse(rest, values, flags)?)
 }
 
-fn open(cwd: &Path) -> std::result::Result<Repo, Fail> {
+pub(crate) fn open(cwd: &Path) -> std::result::Result<Repo, Fail> {
     Ok(Repo::discover(cwd)?)
 }
 
@@ -98,6 +108,7 @@ pub fn run(argv: &[String], cwd: &Path, out: &mut dyn Write, err: &mut dyn Write
             let _ = writeln!(err, "error: {e}");
             1
         }
+        Err(Fail::Stopped) => 1,
     }
 }
 
@@ -150,6 +161,7 @@ fn dispatch(argv: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
             Ok(())
         }
         "commit" => cmd_commit(rest, cwd, out),
+        "merge" => cli_ops::cmd_merge(rest, cwd, out),
         "log" => cmd_log(rest, cwd, out),
         "diff" => cmd_diff(rest, cwd, out),
         "show" => {
@@ -245,7 +257,11 @@ fn cmd_add(rest: &[String], cwd: &Path) -> Outcome {
 
 fn cmd_commit(rest: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
     let p = parse(rest, &["-m"], &["-a", "--allow-empty", "--amend"])?;
-    if p.values("-m").is_empty() && !p.flag("--amend") {
+    let repo = open(cwd)?;
+    if p.values("-m").is_empty()
+        && !p.flag("--amend")
+        && !repo.state_exists(crate::opstate::MERGE_HEAD)
+    {
         return Err(usage("commit needs a message: -m <message>"));
     }
     let opts = CommitOptions {
@@ -255,7 +271,7 @@ fn cmd_commit(rest: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
         time: None,
         amend: p.flag("--amend"),
     };
-    stage::commit(&open(cwd)?, &opts, out)?;
+    stage::commit(&repo, &opts, out)?;
     Ok(())
 }
 
