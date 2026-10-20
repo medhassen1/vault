@@ -31,7 +31,7 @@ Everyday commands:
   commit -m <msg> [-a] [--amend]  record the staged snapshot
   log [--oneline] [--graph] [-n N] [rev]
                                   show history
-  diff [--staged] [--stat] [rev [rev]] [-- path...]
+  diff [--staged] [--stat] [rev [rev] | A..B | A...B] [-- path...]
                                   show changes as unified diffs
   show [rev]                      show a commit, tree or blob
   branch [name [start]]           list or create branches (-d/-D name deletes)
@@ -319,13 +319,49 @@ fn tree_snapshot(repo: &Repo, spec: &str) -> std::result::Result<Snapshot, Fail>
     )?))
 }
 
+/// `A..B` compares the two commits; `A...B` compares B with the merge base
+/// of A and B (what B changed since the branches diverged).
+fn range_ends(repo: &Repo, arg: &str) -> std::result::Result<Option<(String, String)>, Fail> {
+    if repo.resolve(arg).is_ok() {
+        return Ok(None);
+    }
+    let (left, right, three) = match arg.split_once("...") {
+        Some((l, r)) => (l, r, true),
+        None => match arg.split_once("..") {
+            Some((l, r)) => (l, r, false),
+            None => return Ok(None),
+        },
+    };
+    let (left, right) = (
+        if left.is_empty() { "HEAD" } else { left },
+        if right.is_empty() { "HEAD" } else { right },
+    );
+    let a = repo.resolve(left)?;
+    let b = repo.resolve(right)?;
+    if !three {
+        return Ok(Some((a.to_hex(), b.to_hex())));
+    }
+    let bases = crate::mergebase::merge_bases(repo, &a, &b)?;
+    let base = bases
+        .first()
+        .ok_or_else(|| Fail::Error(Error::invalid("the two revisions share no history")))?;
+    Ok(Some((base.to_hex(), b.to_hex())))
+}
+
 fn cmd_diff(rest: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
-    let p = parse(rest, &[], &["--staged", "--stat"])?;
+    let p = parse(rest, &[], &["--staged", "--cached", "--stat"])?;
     let repo = open(cwd)?;
     let mut revs: Vec<String> = Vec::new();
     let mut paths: Vec<String> = p.after_dashes.clone();
     let has_separator = !p.after_dashes.is_empty();
     for arg in &p.positional {
+        if revs.is_empty() {
+            if let Some((a, b)) = range_ends(&repo, arg)? {
+                revs.push(a);
+                revs.push(b);
+                continue;
+            }
+        }
         // With `--`, everything before it must be a revision. Without it, an
         // argument is a revision only if it resolves to one.
         if revs.len() < 2 && (has_separator || repo.resolve(arg).is_ok()) {
@@ -342,7 +378,7 @@ fn cmd_diff(rest: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
         .map(|a| worktree::repo_relative(&repo, cwd, a))
         .collect::<std::result::Result<Vec<_>, _>>()?;
     let index = repo.load_index()?;
-    let staged = p.flag("--staged");
+    let staged = p.flag("--staged") || p.flag("--cached");
     let (old, new): (Snapshot, Snapshot) = match (revs.len(), staged) {
         (0, false) => (
             diffview::from_files(&index.files),
