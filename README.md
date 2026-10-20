@@ -4,18 +4,77 @@ A small Git-like version control system written in dependency-free Rust.
 Vault stores snapshots of a directory as content-addressed objects (blobs,
 trees and commits), keeps a staging area, and offers the everyday local
 workflow: `init`, `add`, `commit`, `status`, `log`, `diff`, `branch`,
-`checkout`, `reset`, `tag` and friends.
+`checkout`, `reset`, `tag`, `rm`, `mv`, `restore` and `clean`.
 
-It does not interoperate with real Git: the object format uses SHA-256 and a
-compact LZ compression of its own, documented in `docs/FORMAT.md`.
+It does not interoperate with real Git. Objects are identified by SHA-256,
+stored with a compact LZ compression of its own, and every read verifies the
+object's hash. The format is documented in [`docs/FORMAT.md`](docs/FORMAT.md).
+
+* No external crates: SHA-256, the compressor, the Myers diff, the option
+  parser and the date formatter are all in this repository.
+* `#![forbid(unsafe_code)]`.
+* About 140 tests, including end-to-end tests that drive the real binary.
+
+## Try it
 
 ```bash
 cargo build --release
+export PATH="$PWD/target/release:$PATH"
+
+mkdir demo && cd demo
 vault init
+vault config user.name "Ada Lovelace"
+vault config user.email ada@example.com
+
+echo "hello" > greeting.txt
 vault add .
-vault commit -m "first snapshot"
+vault commit -m "First snapshot"
+
+echo "brave new" >> greeting.txt
+vault diff
+vault commit -am "Extend greeting"
+
+vault checkout -b experiment
 vault log --oneline
 ```
 
-See `docs/ROADMAP.md` for the five-day plan and `docs/ARCHITECTURE.md` for
-how the modules fit together.
+Run `make demo` for a scripted tour, or `vault help` for the command list.
+See [`docs/COMMANDS.md`](docs/COMMANDS.md) for every command and option.
+
+## How it behaves
+
+* `checkout` refuses to overwrite staged changes, locally modified files or
+  untracked files in the way, and tells you which paths are the problem.
+  Edits to files that are identical on both sides carry over.
+* `reset --hard` and `clean -f` are the only commands that delete local work,
+  and `clean` requires `-f` or `-n`.
+* `.vaultignore` supports `*`, `?`, trailing `/`, anchoring with `/` and `!`
+  negation. See the format document.
+* Commits are deterministic: the same files, author and `VAULT_DATE` give the
+  same commit id.
+
+## Layout
+
+```
+src/            library modules (see docs/ARCHITECTURE.md) and the CLI
+tests/          end-to-end tests that run the compiled binary
+docs/           format, architecture, command reference, roadmap
+scripts/        demo.sh
+completions/    bash completion
+```
+
+## Development
+
+```bash
+make check     # rustfmt, clippy with -D warnings, all tests
+make demo      # build a release binary and run scripts/demo.sh
+```
+
+## Status
+
+Day 1 of a five-day build: the complete local workflow. Merging, packfiles
+and remotes are planned in [`docs/ROADMAP.md`](docs/ROADMAP.md).
+
+## Licence
+
+MIT, see [LICENSE](LICENSE).
