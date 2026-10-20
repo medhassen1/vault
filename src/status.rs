@@ -31,11 +31,16 @@ pub struct Status {
     pub staged: Vec<(Change, String)>,
     pub unstaged: Vec<(Change, String)>,
     pub untracked: Vec<String>,
+    /// Paths with unresolved merge conflicts.
+    pub unmerged: Vec<String>,
 }
 
 impl Status {
     pub fn is_clean(&self) -> bool {
-        self.staged.is_empty() && self.unstaged.is_empty() && self.untracked.is_empty()
+        self.staged.is_empty()
+            && self.unstaged.is_empty()
+            && self.untracked.is_empty()
+            && self.unmerged.is_empty()
     }
 }
 
@@ -65,7 +70,8 @@ pub fn compare(old: &FileMap, new: &FileMap) -> Vec<(Change, String)> {
 pub fn compute(repo: &Repo) -> Result<Status> {
     let head = head_files(repo)?;
     let index = repo.load_index()?;
-    let staged = compare(&head, &index.files);
+    let mut staged = compare(&head, &index.files);
+    staged.retain(|(_, p)| !index.conflicts.contains_key(p));
 
     let mut unstaged = Vec::new();
     for (path, entry) in &index.files {
@@ -79,7 +85,7 @@ pub fn compute(repo: &Repo) -> Result<Status> {
     let ignore = worktree::load_ignore(repo);
     let mut untracked: Vec<String> = Vec::new();
     for path in worktree::walk(repo, &ignore, "")? {
-        if index.files.contains_key(&path) {
+        if index.files.contains_key(&path) || index.conflicts.contains_key(&path) {
             continue;
         }
         // Collapse a wholly untracked directory into one `dir/` line.
@@ -88,7 +94,12 @@ pub fn compute(repo: &Repo) -> Result<Status> {
         for depth in 1..parts.len() {
             let dir = parts[..depth].join("/");
             let prefix = format!("{dir}/");
-            if !index.files.keys().any(|k| k.starts_with(&prefix)) {
+            let tracked_inside = index
+                .files
+                .keys()
+                .chain(index.conflicts.keys())
+                .any(|k| k.starts_with(&prefix));
+            if !tracked_inside {
                 shown = prefix;
                 break;
             }
@@ -101,6 +112,7 @@ pub fn compute(repo: &Repo) -> Result<Status> {
         staged,
         unstaged,
         untracked,
+        unmerged: index.conflicts.keys().cloned().collect(),
     })
 }
 
@@ -123,6 +135,9 @@ pub fn print_short(repo: &Repo, out: &mut dyn Write) -> Result<()> {
     for (c, p) in &st.unstaged {
         rows.entry(p).or_default().1 = Some(*c);
     }
+    for path in &st.unmerged {
+        writeln!(out, "UU {path}")?;
+    }
     for (path, (x, y)) in rows {
         writeln!(out, "{}{} {path}", code(x), code(y))?;
     }
@@ -140,6 +155,17 @@ pub fn print(repo: &Repo, out: &mut dyn Write) -> Result<()> {
     }
     if repo.head_commit()?.is_none() {
         writeln!(out, "\nNo commits yet")?;
+    }
+    if !st.unmerged.is_empty() {
+        writeln!(out, "\nYou have unmerged paths.")?;
+        writeln!(
+            out,
+            "  (fix conflicts, then `vault add <path>` to mark them resolved)"
+        )?;
+        writeln!(out, "\nUnmerged paths:")?;
+        for p in &st.unmerged {
+            writeln!(out, "\tboth modified: {p}")?;
+        }
     }
     if !st.staged.is_empty() {
         writeln!(out, "\nChanges to be committed:")?;
@@ -273,6 +299,47 @@ mod tests {
         put(&r, "loose.txt", "l");
         let out = capture(|o| print_short(&r, o));
         assert_eq!(out, "MM both.txt\n D gone.txt\nA  new.txt\n?? loose.txt\n");
+    }
+
+    #[test]
+    fn conflicted_paths_are_reported_as_unmerged_only() {
+        use crate::index::Conflict;
+        let r = repo("status-unmerged");
+        put(&r, "clash.txt", "base\n");
+        put(&r, "other.txt", "o\n");
+        stage::add(&r, &r.root, &args(&["."])).unwrap();
+        let opts = CommitOptions {
+            message: "base".into(),
+            all: false,
+            allow_empty: false,
+            time: None,
+            amend: false,
+        };
+        stage::commit(&r, &opts, &mut Vec::new()).unwrap();
+
+        let mut index = r.load_index().unwrap();
+        let entry = index.files["clash.txt"];
+        index.set_conflict(
+            "clash.txt",
+            Conflict {
+                base: Some(entry),
+                ours: Some(entry),
+                theirs: None,
+            },
+        );
+        r.save_index(&index).unwrap();
+        put(&r, "clash.txt", "<<<<<<< marker\n");
+
+        let st = compute(&r).unwrap();
+        assert_eq!(st.unmerged, ["clash.txt"]);
+        assert!(st.staged.is_empty() && st.untracked.is_empty() && st.unstaged.is_empty());
+        assert!(!st.is_clean());
+        assert_eq!(capture(|o| print_short(&r, o)), "UU clash.txt\n");
+        let long = capture(|o| print(&r, o));
+        assert!(
+            long.contains("Unmerged paths:\n\tboth modified: clash.txt"),
+            "{long}"
+        );
     }
 
     #[test]
