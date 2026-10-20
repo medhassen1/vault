@@ -112,3 +112,21 @@ fn rebase_usage_and_errors() {
         .fail()
         .contains("no rebase in progress"));
 }
+
+#[test]
+fn rebase_onto_moves_only_the_commits_after_upstream() {
+    let d = repo("rebase-onto-cli");
+    commit_file(&d, "a.txt", "1\n", "base");
+    vault(&d, &["checkout", "-b", "topic"]).ok();
+    commit_file(&d, "t.txt", "t\n", "topic work");
+    vault(&d, &["checkout", "-b", "feature"]).ok();
+    commit_file(&d, "f.txt", "f\n", "feature work");
+    vault(&d, &["checkout", "main"]).ok();
+    commit_file(&d, "m.txt", "m\n", "main work");
+    vault(&d, &["checkout", "feature"]).ok();
+    let out = vault(&d, &["rebase", "--onto", "main", "topic"]).ok();
+    assert!(out.contains("Rebasing (1/1): feature work"), "{out}");
+    assert!(d.join("f.txt").exists() && d.join("m.txt").exists());
+    assert!(!d.join("t.txt").exists());
+    assert_eq!(vault(&d, &["rebase", "--onto", "main"]).code, 2);
+}
