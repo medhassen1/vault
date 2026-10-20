@@ -7,6 +7,7 @@ use crate::id::Id;
 use crate::index::Conflict;
 use crate::merge3::{self, Labels};
 use crate::object::Kind;
+use crate::rename::{self, Rename};
 use crate::store::Store;
 use crate::tree::{FileMap, Mode};
 
@@ -55,6 +56,8 @@ pub struct Outcome {
     /// Every path that merged cleanly (conflicted paths are absent).
     pub merged: FileMap,
     pub conflicts: Vec<PathConflict>,
+    /// Renames on one side that the other side's edits were carried across.
+    pub followed_renames: Vec<Rename>,
 }
 
 fn read_blob(store: &Store, entry: Option<&Entry>) -> Result<Vec<u8>> {
@@ -141,6 +144,45 @@ fn both_changed(
     }
 }
 
+/// Where one side moved a file and the other side edited it, move the edit
+/// along so all three versions line up under the new name.
+fn align_renames(
+    store: &Store,
+    base: &FileMap,
+    ours: &FileMap,
+    theirs: &FileMap,
+) -> Result<(FileMap, FileMap, FileMap, Vec<Rename>)> {
+    let (mut b, mut o, mut t) = (base.clone(), ours.clone(), theirs.clone());
+    let by_ours = rename::detect(store, base, ours)?;
+    let by_theirs = rename::detect(store, base, theirs)?;
+    let mut followed = Vec::new();
+    for r in &by_ours {
+        let also = by_theirs.iter().any(|x| x.from == r.from);
+        if let (false, Some(edit)) = (also, theirs.get(&r.from)) {
+            if base.get(&r.from) != Some(edit) && !theirs.contains_key(&r.to) {
+                let original = b.remove(&r.from).expect("renamed path exists in base");
+                b.insert(r.to.clone(), original);
+                t.remove(&r.from);
+                t.insert(r.to.clone(), *edit);
+                followed.push(r.clone());
+            }
+        }
+    }
+    for r in &by_theirs {
+        let also = by_ours.iter().any(|x| x.from == r.from);
+        if let (false, Some(edit)) = (also, ours.get(&r.from)) {
+            if base.get(&r.from) != Some(edit) && !ours.contains_key(&r.to) {
+                let original = b.remove(&r.from).expect("renamed path exists in base");
+                b.insert(r.to.clone(), original);
+                o.remove(&r.from);
+                o.insert(r.to.clone(), *edit);
+                followed.push(r.clone());
+            }
+        }
+    }
+    Ok((b, o, t, followed))
+}
+
 /// Merge `ours` and `theirs`, both derived from `base`.
 pub fn merge_trees(
     store: &Store,
@@ -149,12 +191,17 @@ pub fn merge_trees(
     theirs: &FileMap,
     labels: &Labels<'_>,
 ) -> Result<Outcome> {
+    let (base, ours, theirs, followed) = align_renames(store, base, ours, theirs)?;
+    let (base, ours, theirs) = (&base, &ours, &theirs);
     let paths: BTreeSet<&String> = base
         .keys()
         .chain(ours.keys())
         .chain(theirs.keys())
         .collect();
-    let mut out = Outcome::default();
+    let mut out = Outcome {
+        followed_renames: followed,
+        ..Outcome::default()
+    };
     for path in paths {
         let (b, o, t) = (base.get(path), ours.get(path), theirs.get(path));
         let settled = if o == t || t == b {
@@ -365,6 +412,87 @@ mod tests {
         let merged = out.merged["run"];
         assert_eq!(merged.0, Mode::Exec);
         assert_eq!(text(s, &merged), "#!/bin/sh\necho hi\n");
+    }
+
+    const BODY: &str = "line 1\nline 2\nline 3\nline 4\nline 5\nline 6\n";
+
+    #[test]
+    fn edits_follow_a_rename_made_on_the_other_side() {
+        let r = repo("tm-rename-ours");
+        let s = &r.store;
+        let base = map(s, &[("old.txt", BODY)]);
+        let ours = map(s, &[("moved/new.txt", BODY)]);
+        let theirs = map(s, &[("old.txt", &BODY.replace("line 6", "SIX"))]);
+        let out = merge_trees(s, &base, &ours, &theirs, &L).unwrap();
+        assert!(out.conflicts.is_empty());
+        let names: Vec<&str> = out.merged.keys().map(String::as_str).collect();
+        assert_eq!(names, ["moved/new.txt"]);
+        assert_eq!(
+            text(s, &out.merged["moved/new.txt"]),
+            BODY.replace("line 6", "SIX")
+        );
+        assert_eq!(out.followed_renames.len(), 1);
+        assert_eq!(out.followed_renames[0].from, "old.txt");
+    }
+
+    #[test]
+    fn rename_on_their_side_carries_our_edit() {
+        let r = repo("tm-rename-theirs");
+        let s = &r.store;
+        let base = map(s, &[("old.txt", BODY)]);
+        let ours = map(s, &[("old.txt", &BODY.replace("line 1", "ONE"))]);
+        let theirs = map(s, &[("renamed.txt", &BODY.replace("line 6", "SIX"))]);
+        let out = merge_trees(s, &base, &ours, &theirs, &L).unwrap();
+        assert!(out.conflicts.is_empty());
+        assert_eq!(out.merged.len(), 1);
+        assert_eq!(
+            text(s, &out.merged["renamed.txt"]),
+            BODY.replace("line 1", "ONE").replace("line 6", "SIX")
+        );
+    }
+
+    #[test]
+    fn clashing_edits_across_a_rename_conflict_at_the_new_name() {
+        let r = repo("tm-rename-conflict");
+        let s = &r.store;
+        let base = map(s, &[("old.txt", BODY)]);
+        let ours = map(s, &[("new.txt", BODY)]);
+        let theirs = map(s, &[("old.txt", &BODY.replace("line 3", "THEIRS"))]);
+        // Make ours edit the same line too.
+        let ours = {
+            let mut o = ours;
+            o.insert("new.txt".into(), blob(s, &BODY.replace("line 3", "OURS")));
+            o
+        };
+        let out = merge_trees(s, &base, &ours, &theirs, &L).unwrap();
+        assert_eq!(out.conflicts.len(), 1);
+        assert_eq!(out.conflicts[0].path, "new.txt");
+        assert!(out.merged.is_empty());
+    }
+
+    #[test]
+    fn renames_on_both_sides_are_left_alone() {
+        let r = repo("tm-rename-both");
+        let s = &r.store;
+        let base = map(s, &[("old.txt", BODY)]);
+        let ours = map(s, &[("ours.txt", BODY)]);
+        let theirs = map(s, &[("theirs.txt", &BODY.replace("line 6", "SIX"))]);
+        let out = merge_trees(s, &base, &ours, &theirs, &L).unwrap();
+        assert!(out.followed_renames.is_empty());
+        let names: Vec<&str> = out.merged.keys().map(String::as_str).collect();
+        assert_eq!(names, ["ours.txt", "theirs.txt"]);
+    }
+
+    #[test]
+    fn a_rename_without_edits_on_the_other_side_is_just_taken() {
+        let r = repo("tm-rename-plain");
+        let s = &r.store;
+        let base = map(s, &[("old.txt", BODY)]);
+        let ours = map(s, &[("new.txt", BODY)]);
+        let out = merge_trees(s, &base, &ours, &base, &L).unwrap();
+        assert!(out.followed_renames.is_empty());
+        let names: Vec<&str> = out.merged.keys().map(String::as_str).collect();
+        assert_eq!(names, ["new.txt"]);
     }
 
     #[test]

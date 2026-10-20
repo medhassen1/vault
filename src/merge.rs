@@ -146,6 +146,13 @@ pub fn merge(
         &labels,
     )?;
     apply::apply_outcome(repo, &current, &outcome)?;
+    for r in &outcome.followed_renames {
+        writeln!(
+            out,
+            "Carried edits across the rename {} -> {}",
+            r.from, r.to
+        )?;
+    }
 
     let message = match &opts.message {
         Some(m) => m.clone(),
