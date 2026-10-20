@@ -112,6 +112,66 @@ pub fn render(
     Ok(files)
 }
 
+/// A `--stat` style summary: per-file change counts and a total line.
+pub fn render_stat(
+    repo: &Repo,
+    old: &Snapshot,
+    new: &Snapshot,
+    filters: &[String],
+    out: &mut dyn Write,
+) -> Result<usize> {
+    let paths: BTreeSet<&String> = old.keys().chain(new.keys()).collect();
+    let mut rows: Vec<(String, String, usize, usize)> = Vec::new();
+    for path in paths.into_iter().filter(|p| selected(p, filters)) {
+        let ob = old
+            .get(path)
+            .map(|(_, s)| bytes(repo, path, s))
+            .transpose()?;
+        let nb = new
+            .get(path)
+            .map(|(_, s)| bytes(repo, path, s))
+            .transpose()?;
+        let same_mode = old.get(path).map(|x| x.0) == new.get(path).map(|x| x.0);
+        if ob == nb && same_mode {
+            continue;
+        }
+        let binary = |b: &Option<Vec<u8>>| b.as_ref().is_some_and(|v| v.contains(&0));
+        if binary(&ob) || binary(&nb) {
+            rows.push((path.clone(), "Bin".to_string(), 0, 0));
+            continue;
+        }
+        let text =
+            |b: Option<Vec<u8>>| String::from_utf8_lossy(&b.unwrap_or_default()).into_owned();
+        let (a, b) = (text(ob), text(nb));
+        let edits = diff::diff_lines(&diff::split_lines(&a), &diff::split_lines(&b));
+        let (ins, del) = diff::stat(&edits);
+        rows.push((path.clone(), (ins + del).to_string(), ins, del));
+    }
+    let width = rows.iter().map(|r| r.0.len()).max().unwrap_or(0);
+    let (mut ti, mut td) = (0, 0);
+    for (path, count, ins, del) in &rows {
+        writeln!(
+            out,
+            " {path:<width$} | {count:>3} {}{}",
+            "+".repeat(*ins),
+            "-".repeat(*del)
+        )?;
+        ti += ins;
+        td += del;
+    }
+    if !rows.is_empty() {
+        let n = rows.len();
+        writeln!(
+            out,
+            " {n} file{} changed, {ti} insertion{}(+), {td} deletion{}(-)",
+            if n == 1 { "" } else { "s" },
+            if ti == 1 { "" } else { "s" },
+            if td == 1 { "" } else { "s" },
+        )?;
+    }
+    Ok(rows.len())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -186,6 +246,26 @@ mod tests {
         assert!(out.contains("Binary files a/bin and b/bin differ"), "{out}");
         assert!(out.contains("old mode 100644\nnew mode 100755\n"), "{out}");
         assert!(!out.contains("@@"), "{out}");
+    }
+
+    #[test]
+    fn stat_summary() {
+        let r = repo("diffview-stat");
+        put(&r, "a.txt", "1\n2\n3\n");
+        put(&r, "long-name.txt", "x\n");
+        stage::add(&r, &r.root, &[".".to_string()]).unwrap();
+        let old = staged_snapshot(&r);
+        put(&r, "a.txt", "1\ntwo\n3\nfour\n");
+        std::fs::remove_file(r.root.join("long-name.txt")).unwrap();
+        stage::add(&r, &r.root, &[".".to_string()]).unwrap();
+        let new = staged_snapshot(&r);
+        let out = capture(|o| render_stat(&r, &old, &new, &[], o).map(|_| ()));
+        assert_eq!(
+            out,
+            " a.txt         |   3 ++-\n long-name.txt |   1 -\n 2 files changed, 2 insertions(+), 2 deletions(-)\n"
+        );
+        let none = capture(|o| render_stat(&r, &old, &old, &[], o).map(|_| ()));
+        assert_eq!(none, "");
     }
 
     #[test]
