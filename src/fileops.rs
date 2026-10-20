@@ -160,6 +160,42 @@ pub fn restore(repo: &Repo, cwd: &Path, paths: &[String], staged: bool) -> Resul
     Ok(count)
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+pub struct CleanOptions {
+    /// Actually delete; without it (or `dry_run`) nothing is touched.
+    pub force: bool,
+    /// Only report what would be removed.
+    pub dry_run: bool,
+    /// Also remove wholly untracked directories.
+    pub directories: bool,
+}
+
+/// Delete untracked files. Ignored files are never touched.
+pub fn clean(repo: &Repo, opts: CleanOptions, out: &mut dyn Write) -> Result<usize> {
+    if !opts.force && !opts.dry_run {
+        return Err(Error::invalid("refusing to clean without -f (or -n for a dry run)"));
+    }
+    let ignore = worktree::load_ignore(repo);
+    let mut removed = 0;
+    for entry in status::compute(repo)?.untracked {
+        let files = match entry.strip_suffix('/') {
+            Some(dir) if opts.directories => worktree::walk(repo, &ignore, dir)?,
+            Some(_) => continue,
+            None => vec![entry.clone()],
+        };
+        for f in files {
+            if opts.dry_run {
+                writeln!(out, "Would remove {f}")?;
+            } else {
+                worktree::remove_file(repo, &f)?;
+                writeln!(out, "Removing {f}")?;
+            }
+            removed += 1;
+        }
+    }
+    Ok(removed)
+}
+
 #[cfg(test)]
 mod rm_mv_tests {
     use super::*;
@@ -288,5 +324,54 @@ mod restore_tests {
         assert_eq!(read(&r, "a.txt"), "new content");
         assert!(restore(&r, &r.root, &args(&["ghost"]), true).is_err());
         assert!(restore(&r, &r.root, &[], true).is_err());
+    }
+}
+
+#[cfg(test)]
+mod clean_tests {
+    use super::*;
+    use crate::stage;
+    use crate::testutil::{capture, put, repo};
+
+    fn setup(name: &str) -> Repo {
+        let r = repo(name);
+        put(&r, ".vaultignore", "*.log\n");
+        put(&r, "tracked.txt", "t");
+        stage::add(&r, &r.root, &[".".to_string()]).unwrap();
+        put(&r, "junk.txt", "j");
+        put(&r, "keep.log", "ignored");
+        put(&r, "newdir/a.txt", "a");
+        put(&r, "newdir/b.txt", "b");
+        r
+    }
+
+    #[test]
+    fn refuses_without_force() {
+        let r = setup("clean-refuse");
+        let mut sink = Vec::new();
+        assert!(clean(&r, CleanOptions::default(), &mut sink).is_err());
+        assert!(r.root.join("junk.txt").exists());
+    }
+
+    #[test]
+    fn dry_run_lists_without_deleting() {
+        let r = setup("clean-dry");
+        let out = capture(|o| clean(&r, CleanOptions { dry_run: true, directories: true, ..Default::default() }, o).map(|_| ()));
+        assert_eq!(out, "Would remove junk.txt\nWould remove newdir/a.txt\nWould remove newdir/b.txt\n");
+        assert!(r.root.join("junk.txt").exists());
+    }
+
+    #[test]
+    fn force_removes_files_but_not_directories_unless_asked() {
+        let r = setup("clean-force");
+        let mut sink = Vec::new();
+        assert_eq!(clean(&r, CleanOptions { force: true, ..Default::default() }, &mut sink).unwrap(), 1);
+        assert!(!r.root.join("junk.txt").exists());
+        assert!(r.root.join("newdir/a.txt").exists());
+        let n = clean(&r, CleanOptions { force: true, directories: true, ..Default::default() }, &mut sink).unwrap();
+        assert_eq!(n, 2);
+        assert!(!r.root.join("newdir").exists());
+        assert!(r.root.join("keep.log").exists(), "ignored files survive");
+        assert!(r.root.join("tracked.txt").exists());
     }
 }
