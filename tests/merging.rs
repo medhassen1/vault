@@ -422,3 +422,23 @@ fn diff_detects_renames_only_when_asked() {
         "{out}"
     );
 }
+
+#[test]
+fn status_can_collapse_moves_into_renames() {
+    let d = repo("status-renames");
+    let body = "one\ntwo\nthree\nfour\n";
+    commit_at(&d, "old.txt", body, "base", "1700000000");
+    commit_at(&d, "keep.txt", "k\n", "keep", "1700000001");
+    vault(&d, &["mv", "old.txt", "dir.txt"]).ok();
+    assert_eq!(
+        vault(&d, &["status", "-s"]).ok(),
+        "A  dir.txt\nD  old.txt\n"
+    );
+    assert_eq!(
+        vault(&d, &["status", "-s", "-M"]).ok(),
+        "R  old.txt -> dir.txt\n"
+    );
+    let long = vault(&d, &["status", "--renames"]).ok();
+    assert!(long.contains("renamed:   old.txt -> dir.txt"), "{long}");
+    assert!(!long.contains("nothing to commit"), "{long}");
+}
