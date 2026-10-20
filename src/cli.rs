@@ -29,7 +29,7 @@ Everyday commands:
   restore [--staged] <path>...    discard working-tree edits or unstage
   clean (-n|-f) [-d]              delete untracked files
   commit -m <msg> [-a] [--amend]  record the staged snapshot
-  log [--oneline] [--graph] [--first-parent] [--merges|--no-merges] [-n N] [rev]
+  log [--oneline] [--graph] [-p] [--first-parent] [--merges|--no-merges] [-n N] [rev]
                                   show history
   diff [--staged] [--stat|--name-only|--name-status] [-M] [rev [rev] | A..B | A...B]
        [-- path...]
@@ -332,6 +332,8 @@ fn cmd_log(rest: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
             "--first-parent",
             "--merges",
             "--no-merges",
+            "-p",
+            "--patch",
         ],
     )?;
     let limit = match p.value("-n") {
@@ -349,6 +351,7 @@ fn cmd_log(rest: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
             limit,
             oneline: p.flag("--oneline"),
             graph: p.flag("--graph"),
+            patch: p.flag("-p") || p.flag("--patch"),
             first_parent: p.flag("--first-parent"),
             merges: if p.flag("--merges") {
                 history::MergeFilter::OnlyMerges

@@ -112,6 +112,8 @@ pub enum MergeFilter {
 pub struct LogOptions {
     pub limit: Option<usize>,
     pub oneline: bool,
+    /// Follow each commit with its diff against the first parent.
+    pub patch: bool,
     /// Follow only the first parent of each commit (the branch's own line).
     pub first_parent: bool,
     pub merges: MergeFilter,
@@ -156,9 +158,30 @@ pub fn log(repo: &Repo, opts: &LogOptions, out: &mut dyn Write) -> Result<usize>
             }
             print_full(&id, &c, &names, out)?;
         }
+        if opts.patch {
+            writeln!(out)?;
+            print_commit_diff(repo, &c, out)?;
+        }
         shown += 1;
     }
     Ok(shown)
+}
+
+/// The diff a commit introduced, against its first parent (or nothing for a root).
+fn print_commit_diff(repo: &Repo, c: &Commit, out: &mut dyn Write) -> Result<usize> {
+    let parent_files = match c.parents.first() {
+        Some(p) => tree::flatten(&repo.store, &repo.read_commit(p)?.tree)?,
+        None => FileMap::new(),
+    };
+    let new_files = tree::flatten(&repo.store, &c.tree)?;
+    diffview::render(
+        repo,
+        &diffview::from_files(&parent_files),
+        &diffview::from_files(&new_files),
+        &[],
+        3,
+        out,
+    )
 }
 
 /// `show <rev>`: a commit with its diff, a tree listing, or a blob's bytes.
@@ -183,20 +206,8 @@ pub fn show(repo: &Repo, spec: &str, out: &mut dyn Write) -> Result<()> {
                 deco.get(&id).map(Vec::as_slice).unwrap_or(&[]),
                 out,
             )?;
-            let parent_files = match c.parents.first() {
-                Some(p) => tree::flatten(&repo.store, &repo.read_commit(p)?.tree)?,
-                None => FileMap::new(),
-            };
-            let new_files = tree::flatten(&repo.store, &c.tree)?;
             writeln!(out)?;
-            diffview::render(
-                repo,
-                &diffview::from_files(&parent_files),
-                &diffview::from_files(&new_files),
-                &[],
-                3,
-                out,
-            )?;
+            print_commit_diff(repo, &c, out)?;
         }
     }
     Ok(())
@@ -247,6 +258,7 @@ mod tests {
                 &LogOptions {
                     limit: None,
                     oneline: true,
+                    patch: false,
                     graph: false,
                     first_parent: false,
                     merges: MergeFilter::All,
@@ -266,6 +278,7 @@ mod tests {
                 &LogOptions {
                     limit: Some(1),
                     oneline: false,
+                    patch: false,
                     graph: false,
                     first_parent: false,
                     merges: MergeFilter::All,
@@ -309,6 +322,7 @@ mod tests {
             &LogOptions {
                 limit: None,
                 oneline: false,
+                patch: false,
                 graph: false,
                 first_parent: false,
                 merges: MergeFilter::All,
