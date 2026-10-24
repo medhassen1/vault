@@ -40,6 +40,7 @@ pub mod packidx;
 pub mod packread;
 pub mod packwrite;
 pub mod pick;
+pub mod reach;
 pub mod rebase;
 pub mod reflog;
 pub mod refs;
