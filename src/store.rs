@@ -3,25 +3,86 @@
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::SystemTime;
 
 use crate::compress;
 use crate::error::{Error, Result};
 use crate::id::Id;
 use crate::object::{self, Kind};
+use crate::packread::Pack;
 use crate::sha256;
+
+/// Subdirectory of the object store that holds packs.
+pub const PACK_DIR: &str = "pack";
+
+/// The packs currently open, refreshed when the pack directory changes.
+#[derive(Debug, Default)]
+struct PackCache {
+    stamp: Option<(SystemTime, usize)>,
+    packs: Vec<Arc<Pack>>,
+}
 
 #[derive(Debug, Clone)]
 pub struct Store {
     root: PathBuf,
+    packs: Arc<Mutex<PackCache>>,
 }
 
 impl Store {
     pub fn new(root: impl Into<PathBuf>) -> Store {
-        Store { root: root.into() }
+        Store {
+            root: root.into(),
+            packs: Arc::new(Mutex::new(PackCache::default())),
+        }
     }
 
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    pub fn pack_dir(&self) -> PathBuf {
+        self.root.join(PACK_DIR)
+    }
+
+    /// Forget which packs are open; the next lookup rescans the directory.
+    /// Call after adding or removing pack files.
+    pub fn invalidate_packs(&self) {
+        let mut cache = self.packs.lock().expect("pack cache lock");
+        cache.stamp = None;
+        cache.packs.clear();
+    }
+
+    /// The packs in this store, opened on demand. A pack whose index is
+    /// unreadable is skipped here; `fsck` reports it.
+    pub fn packs(&self) -> Vec<Arc<Pack>> {
+        let dir = self.pack_dir();
+        let mut idx_files: Vec<PathBuf> = match fs::read_dir(&dir) {
+            Ok(rd) => rd
+                .filter_map(|e| e.ok())
+                .map(|e| e.path())
+                .filter(|p| {
+                    p.extension().is_some_and(|x| x == "idx")
+                        && p.file_name()
+                            .is_some_and(|n| n.to_string_lossy().starts_with("pack-"))
+                })
+                .collect(),
+            Err(_) => Vec::new(),
+        };
+        idx_files.sort();
+        let mtime = fs::metadata(&dir)
+            .and_then(|m| m.modified())
+            .unwrap_or(SystemTime::UNIX_EPOCH);
+        let stamp = (mtime, idx_files.len());
+        let mut cache = self.packs.lock().expect("pack cache lock");
+        if cache.stamp != Some(stamp) {
+            cache.packs = idx_files
+                .iter()
+                .filter_map(|p| Pack::open(p).ok().map(Arc::new))
+                .collect();
+            cache.stamp = Some(stamp);
+        }
+        cache.packs.clone()
     }
 
     fn path_for(&self, id: &Id) -> PathBuf {
@@ -29,8 +90,14 @@ impl Store {
         self.root.join(&hex[..2]).join(&hex[2..])
     }
 
-    pub fn contains(&self, id: &Id) -> bool {
+    /// True if the object exists as a loose file.
+    pub fn contains_loose(&self, id: &Id) -> bool {
         self.path_for(id).is_file()
+    }
+
+    /// True if the object exists, loose or inside a pack.
+    pub fn contains(&self, id: &Id) -> bool {
+        self.contains_loose(id) || self.packs().iter().any(|p| p.contains(id))
     }
 
     /// Store an object and return its id. Writing an existing object is a no-op.
@@ -56,22 +123,42 @@ impl Store {
         Ok(id)
     }
 
-    /// Read an object, verifying that its content hashes to its id.
+    /// Read an object, verifying that its content hashes to its id. Loose
+    /// files are tried first, then packs.
     pub fn read(&self, id: &Id) -> Result<(Kind, Vec<u8>)> {
         let path = self.path_for(id);
-        let stored = fs::read(&path).map_err(|e| match e.kind() {
-            std::io::ErrorKind::NotFound => Error::not_found(format!("object {}", id.short(12))),
-            _ => Error::from(e),
-        })?;
-        let framed = compress::decompress(&stored)
-            .map_err(|e| Error::corrupt(format!("object {}: {e}", id.short(12))))?;
-        if sha256::digest(&framed) != id.0 {
-            return Err(Error::corrupt(format!(
-                "object {} fails its hash check",
-                id.short(12)
-            )));
+        match fs::read(&path) {
+            Ok(stored) => {
+                let framed = compress::decompress(&stored)
+                    .map_err(|e| Error::corrupt(format!("object {}: {e}", id.short(12))))?;
+                if sha256::digest(&framed) != id.0 {
+                    return Err(Error::corrupt(format!(
+                        "object {} fails its hash check",
+                        id.short(12)
+                    )));
+                }
+                object::unframe(&framed)
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => self.read_packed(id),
+            Err(e) => Err(Error::from(e)),
         }
-        object::unframe(&framed)
+    }
+
+    /// Read an object from the packs only, verifying its hash.
+    pub fn read_packed(&self, id: &Id) -> Result<(Kind, Vec<u8>)> {
+        for pack in self.packs() {
+            if let Some((kind, body)) = pack.read(id)? {
+                if object::hash(kind, &body) != *id {
+                    return Err(Error::corrupt(format!(
+                        "object {} in {} fails its hash check",
+                        id.short(12),
+                        pack.name()
+                    )));
+                }
+                return Ok((kind, body));
+            }
+        }
+        Err(Error::not_found(format!("object {}", id.short(12))))
     }
 
     pub fn read_kind(&self, id: &Id, want: Kind) -> Result<Vec<u8>> {
@@ -87,8 +174,8 @@ impl Store {
         Ok(body)
     }
 
-    /// Every stored object id, sorted.
-    pub fn all_ids(&self) -> Result<Vec<Id>> {
+    /// Ids of loose objects, sorted.
+    pub fn loose_ids(&self) -> Result<Vec<Id>> {
         let mut ids = Vec::new();
         if !self.root.is_dir() {
             return Ok(ids);
@@ -107,6 +194,27 @@ impl Store {
             }
         }
         ids.sort();
+        Ok(ids)
+    }
+
+    /// Ids held by packs, sorted and de-duplicated.
+    pub fn packed_ids(&self) -> Vec<Id> {
+        let mut ids: Vec<Id> = self
+            .packs()
+            .iter()
+            .flat_map(|p| p.index().ids().to_vec())
+            .collect();
+        ids.sort();
+        ids.dedup();
+        ids
+    }
+
+    /// Every stored object id, loose or packed, sorted.
+    pub fn all_ids(&self) -> Result<Vec<Id>> {
+        let mut ids = self.loose_ids()?;
+        ids.extend(self.packed_ids());
+        ids.sort();
+        ids.dedup();
         Ok(ids)
     }
 
