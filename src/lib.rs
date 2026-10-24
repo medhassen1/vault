@@ -40,6 +40,7 @@ pub mod packread;
 pub mod packwrite;
 pub mod pick;
 pub mod rebase;
+pub mod reflog;
 pub mod refs;
 pub mod rename;
 pub mod repo;
