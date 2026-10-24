@@ -220,7 +220,40 @@ impl Repo {
         Ok(id)
     }
 
+    /// `HEAD@{n}` or `branch@{n}`: where the ref pointed `n` moves ago.
+    fn resolve_reflog(&self, base: &str, whole: &str) -> Result<Option<Id>> {
+        let Some(at) = base.find("@{") else {
+            return Ok(None);
+        };
+        let Some(num) = base[at + 2..].strip_suffix('}') else {
+            return Ok(None);
+        };
+        let n: usize = num
+            .parse()
+            .map_err(|_| Error::invalid(format!("bad reflog index in {whole:?}")))?;
+        let name = &base[..at];
+        let refname = if name.is_empty() || name == "HEAD" || name == "@" {
+            "HEAD".to_string()
+        } else {
+            format!("refs/heads/{name}")
+        };
+        let entries = self.reflog_read(&refname)?;
+        let entry = entries.iter().rev().nth(n).ok_or_else(|| {
+            Error::not_found(format!(
+                "{whole}: the reflog for {refname} has only {} entries",
+                entries.len()
+            ))
+        })?;
+        entry
+            .new
+            .map(Some)
+            .ok_or_else(|| Error::not_found(format!("{whole}: that entry deleted the ref")))
+    }
+
     fn resolve_base(&self, base: &str, whole: &str) -> Result<Id> {
+        if let Some(id) = self.resolve_reflog(base, whole)? {
+            return Ok(id);
+        }
         if base == "HEAD" || base == "@" {
             return self
                 .head_commit()?
