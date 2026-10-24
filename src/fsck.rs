@@ -153,3 +153,144 @@ pub fn fsck(repo: &Repo) -> Result<FsckReport> {
     }
     Ok(report)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gc::{gc, GcOptions};
+    use crate::testutil::{commit_file, repo};
+    use std::fs;
+
+    fn loose_path(r: &Repo, id: &Id) -> std::path::PathBuf {
+        let h = id.to_hex();
+        r.dir.join("objects").join(&h[..2]).join(&h[2..])
+    }
+
+    fn healthy(name: &str) -> Repo {
+        let r = repo(name);
+        commit_file(&r, "a.txt", &"alpha line\n".repeat(60), "one");
+        commit_file(
+            &r,
+            "a.txt",
+            &format!("{}changed\n", "alpha line\n".repeat(60)),
+            "two",
+        );
+        commit_file(&r, "dir/b.txt", "bravo\n", "three");
+        r
+    }
+
+    #[test]
+    fn a_healthy_repository_passes_before_and_after_gc() {
+        let r = healthy("fsck-ok");
+        let rep = fsck(&r).unwrap();
+        assert!(rep.is_ok(), "{:?}", rep.problems);
+        assert!(rep.loose_checked >= 9);
+        assert_eq!(rep.packs_checked, 0);
+        gc(&r, &GcOptions::default()).unwrap();
+        let rep = fsck(&r).unwrap();
+        assert!(rep.is_ok(), "{:?}", rep.problems);
+        assert_eq!(rep.loose_checked, 0);
+        assert_eq!(rep.packs_checked, 1);
+        assert!(rep.packed_checked >= 9);
+        assert!(rep.dangling.is_empty());
+    }
+
+    #[test]
+    fn a_corrupted_loose_object_is_reported() {
+        let r = healthy("fsck-loose");
+        let head = r.resolve("HEAD").unwrap();
+        let path = loose_path(&r, &head);
+        let mut b = fs::read(&path).unwrap();
+        let n = b.len() - 1;
+        b[n] ^= 0x20;
+        fs::write(&path, b).unwrap();
+        let rep = fsck(&r).unwrap();
+        assert!(!rep.is_ok());
+        assert!(
+            rep.problems.iter().any(|p| p.contains(&head.short(12))),
+            "{:?}",
+            rep.problems
+        );
+    }
+
+    #[test]
+    fn a_missing_blob_is_reported_with_its_referrer() {
+        let r = healthy("fsck-missing");
+        let blob = object::hash(Kind::Blob, b"bravo\n");
+        fs::remove_file(loose_path(&r, &blob)).unwrap();
+        let rep = fsck(&r).unwrap();
+        assert!(
+            rep.problems
+                .iter()
+                .any(|p| p.contains("missing object") && p.contains(&blob.short(12))),
+            "{:?}",
+            rep.problems
+        );
+    }
+
+    #[test]
+    fn a_flipped_byte_inside_a_pack_is_reported() {
+        let r = healthy("fsck-pack");
+        gc(&r, &GcOptions::default()).unwrap();
+        let pack = r.store.packs().remove(0);
+        let path = pack.pack_path().to_path_buf();
+        drop(pack);
+        let mut b = fs::read(&path).unwrap();
+        b[40] ^= 0x01;
+        fs::write(&path, b).unwrap();
+        r.store.invalidate_packs();
+        let rep = fsck(&r).unwrap();
+        assert!(!rep.is_ok());
+    }
+
+    #[test]
+    fn an_orphan_pack_without_an_index_is_reported() {
+        let r = healthy("fsck-orphan");
+        gc(&r, &GcOptions::default()).unwrap();
+        let pack = r.store.packs().remove(0);
+        let idx = pack.idx_path();
+        drop(pack);
+        fs::remove_file(idx).unwrap();
+        r.store.invalidate_packs();
+        let rep = fsck(&r).unwrap();
+        assert!(
+            rep.problems.iter().any(|p| p.contains("no index")),
+            "{:?}",
+            rep.problems
+        );
+    }
+
+    #[test]
+    fn dangling_objects_are_listed_but_not_errors() {
+        let r = healthy("fsck-dangling");
+        let stray = r.store.write(Kind::Blob, b"nobody points here").unwrap();
+        let rep = fsck(&r).unwrap();
+        assert!(rep.is_ok());
+        assert_eq!(rep.dangling, vec![(Kind::Blob, stray)]);
+    }
+
+    #[test]
+    fn refs_must_point_at_existing_commits() {
+        let r = healthy("fsck-refs");
+        let blob = r.store.write(Kind::Blob, b"not a commit").unwrap();
+        r.write_ref("refs/tags/odd", &blob).unwrap();
+        r.write_ref("refs/heads/ghost", &Id([7; 32])).unwrap();
+        let rep = fsck(&r).unwrap();
+        assert!(rep
+            .problems
+            .iter()
+            .any(|p| p.contains("refs/tags/odd") && p.contains("not a commit")));
+        assert!(rep
+            .problems
+            .iter()
+            .any(|p| p.contains("refs/heads/ghost") && p.contains("missing")));
+    }
+
+    #[test]
+    fn a_fresh_empty_repository_is_fine() {
+        let r = repo("fsck-empty");
+        let rep = fsck(&r).unwrap();
+        assert!(rep.is_ok());
+        assert_eq!(rep, FsckReport::default());
+    }
+}
