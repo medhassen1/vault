@@ -202,3 +202,148 @@ impl PackIndex {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn id(first: u8, rest: u8) -> Id {
+        let mut b = [rest; 32];
+        b[0] = first;
+        Id(b)
+    }
+
+    fn sample() -> PackIndex {
+        let slots = vec![
+            Slot {
+                id: id(0xff, 1),
+                crc: 11,
+                offset: 300,
+            },
+            Slot {
+                id: id(0x00, 2),
+                crc: 22,
+                offset: 12,
+            },
+            Slot {
+                id: id(0x80, 3),
+                crc: 33,
+                offset: 100,
+            },
+            Slot {
+                id: id(0x80, 4),
+                crc: 44,
+                offset: 200,
+            },
+            Slot {
+                id: id(0x01, 5),
+                crc: 55,
+                offset: 50,
+            },
+        ];
+        PackIndex::build(slots, [9; 32]).unwrap()
+    }
+
+    #[test]
+    fn finds_every_id_and_rejects_absent_ones() {
+        let idx = sample();
+        assert_eq!(idx.len(), 5);
+        for s in idx.slots() {
+            let at = idx.find(&s.id).unwrap();
+            assert_eq!(idx.slot(at), s);
+        }
+        assert!(idx.find(&id(0x80, 9)).is_none());
+        assert!(idx.find(&id(0x7f, 1)).is_none());
+        assert!(!idx.contains(&id(0xaa, 0)));
+    }
+
+    #[test]
+    fn slots_come_out_sorted_by_id() {
+        let ids: Vec<Id> = sample().slots().map(|s| s.id).collect();
+        let mut sorted = ids.clone();
+        sorted.sort();
+        assert_eq!(ids, sorted);
+    }
+
+    #[test]
+    fn empty_index_works() {
+        let idx = PackIndex::build(vec![], [0; 32]).unwrap();
+        assert!(idx.is_empty());
+        assert!(idx.find(&id(0, 0)).is_none());
+        let back = PackIndex::decode(&idx.encode()).unwrap();
+        assert_eq!(back, idx);
+    }
+
+    #[test]
+    fn duplicates_are_rejected() {
+        let slots = vec![
+            Slot {
+                id: id(1, 1),
+                crc: 0,
+                offset: 0,
+            },
+            Slot {
+                id: id(1, 1),
+                crc: 0,
+                offset: 9,
+            },
+        ];
+        assert!(PackIndex::build(slots, [0; 32]).is_err());
+    }
+
+    #[test]
+    fn encode_decode_round_trip() {
+        let idx = sample();
+        let bytes = idx.encode();
+        let back = PackIndex::decode(&bytes).unwrap();
+        assert_eq!(back, idx);
+        assert_eq!(back.pack_checksum(), &[9; 32]);
+        assert_eq!(bytes.len(), 8 + 1024 + 5 * 44 + 64);
+    }
+
+    #[test]
+    fn any_flipped_byte_is_detected() {
+        let bytes = sample().encode();
+        for i in 0..bytes.len() {
+            let mut m = bytes.clone();
+            m[i] ^= 0x01;
+            assert!(PackIndex::decode(&m).is_err(), "byte {i} went unnoticed");
+        }
+    }
+
+    #[test]
+    fn truncation_and_garbage_are_rejected() {
+        let bytes = sample().encode();
+        for cut in 0..bytes.len() {
+            assert!(PackIndex::decode(&bytes[..cut]).is_err(), "cut {cut}");
+        }
+        assert!(PackIndex::decode(&[]).is_err());
+        assert!(PackIndex::decode(&[0u8; 2000]).is_err());
+    }
+
+    #[test]
+    fn large_index_lookups() {
+        let mut slots = Vec::new();
+        let mut x = 0x1234_5678_9abc_def0u64;
+        for n in 0..2000u64 {
+            let mut b = [0u8; 32];
+            for chunk in b.chunks_mut(8) {
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                chunk.copy_from_slice(&x.to_be_bytes());
+            }
+            slots.push(Slot {
+                id: Id(b),
+                crc: n as u32,
+                offset: n * 10,
+            });
+        }
+        let idx = PackIndex::build(slots.clone(), [1; 32]).unwrap();
+        let back = PackIndex::decode(&idx.encode()).unwrap();
+        for s in &slots {
+            let at = back.find(&s.id).unwrap();
+            assert_eq!(back.slot(at), *s);
+        }
+    }
+}
