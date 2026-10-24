@@ -160,3 +160,111 @@ pub fn walk(store: &Store, roots: &[Id]) -> Walk {
     }
     w
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testutil::{commit_file, repo};
+
+    #[test]
+    fn finds_hex_ids_only_when_exactly_64_digits_long() {
+        let id = Id([0xab; 32]);
+        let text = format!(
+            "x {id} y\n{}\n{}z\n{id}{id}",
+            "ab".repeat(31),
+            "ab".repeat(33)
+        );
+        let found = hex_ids_in(&text);
+        assert_eq!(found, vec![id]);
+        assert!(hex_ids_in("").is_empty());
+    }
+
+    #[test]
+    fn walk_reaches_commits_trees_and_blobs_and_records_names() {
+        let r = repo("reach-walk");
+        commit_file(&r, "a.txt", "alpha\n", "first");
+        let c2 = commit_file(&r, "dir/b.txt", "beta\n", "second");
+        let w = walk(&r.store, &[c2]);
+        assert!(w.missing.is_empty() && w.unreadable.is_empty());
+        // 2 commits + 2 root trees + 1 subtree + 2 blobs
+        assert_eq!(w.reachable.len(), 7);
+        let names: HashSet<&str> = w.names.values().map(String::as_str).collect();
+        assert_eq!(names, HashSet::from(["a.txt", "b.txt"]));
+    }
+
+    #[test]
+    fn unreferenced_objects_are_not_reachable() {
+        let r = repo("reach-unref");
+        let c = commit_file(&r, "a", "1\n", "c");
+        let stray = r.store.write(Kind::Blob, b"nobody wants me").unwrap();
+        let w = walk(&r.store, &[c]);
+        assert!(w.reachable.contains(&c) && !w.reachable.contains(&stray));
+    }
+
+    #[test]
+    fn missing_objects_are_reported_with_their_referrer() {
+        let r = repo("reach-missing");
+        let c = commit_file(&r, "a", "1\n", "c");
+        let blob = crate::object::hash(Kind::Blob, b"1\n");
+        let hex = blob.to_hex();
+        std::fs::remove_file(r.dir.join("objects").join(&hex[..2]).join(&hex[2..])).unwrap();
+        let w = walk(&r.store, &[c]);
+        assert_eq!(w.missing.len(), 1);
+        assert_eq!(w.missing[0].1, blob);
+        assert!(w.missing[0].0.is_some());
+        // A root that was never stored is also just "missing".
+        let ghost = Id([9; 32]);
+        let w = walk(&r.store, &[ghost]);
+        assert_eq!(w.missing, vec![(None, ghost)]);
+    }
+
+    #[test]
+    fn corrupt_objects_are_reported_not_fatal() {
+        let r = repo("reach-corrupt");
+        let c = commit_file(&r, "a", "1\n", "c");
+        let hex = c.to_hex();
+        let path = r.dir.join("objects").join(&hex[..2]).join(&hex[2..]);
+        let mut bytes = std::fs::read(&path).unwrap();
+        let last = bytes.len() - 1;
+        bytes[last] ^= 0x55;
+        std::fs::write(&path, bytes).unwrap();
+        let w = walk(&r.store, &[c]);
+        assert_eq!(w.unreadable.len(), 1);
+        assert_eq!(w.unreadable[0].0, c);
+    }
+
+    #[test]
+    fn roots_cover_branches_tags_head_stash_index_and_reflog() {
+        let r = repo("reach-roots");
+        let a = commit_file(&r, "a", "1\n", "one");
+        let b = commit_file(&r, "a", "2\n", "two");
+        r.write_ref("refs/heads/topic", &a).unwrap();
+        r.write_ref("refs/tags/v1", &a).unwrap();
+        r.write_state("stash", &format!("{a}\n")).unwrap();
+        let staged = r.store.write(Kind::Blob, b"staged only").unwrap();
+        let mut idx = r.load_index().unwrap();
+        idx.set("new.txt", crate::tree::Mode::File, staged);
+        r.save_index(&idx).unwrap();
+        let roots = roots(&r).unwrap();
+        for want in [a, b, staged] {
+            assert!(roots.contains(&want), "{want:?} missing");
+        }
+        // sorted and unique
+        let mut sorted = roots.clone();
+        sorted.sort();
+        sorted.dedup();
+        assert_eq!(roots, sorted);
+    }
+
+    #[test]
+    fn a_commit_only_the_reflog_remembers_is_still_a_root() {
+        let r = repo("reach-reflog-root");
+        let a = commit_file(&r, "a", "1\n", "one");
+        let b = commit_file(&r, "a", "2\n", "two");
+        // Move main back to `a`; `b` is now only in the reflog.
+        r.write_ref("refs/heads/main", &a).unwrap();
+        assert!(roots(&r).unwrap().contains(&b));
+        r.reflog_expire(crate::expiry::Expiry::Now).unwrap();
+        assert!(!roots(&r).unwrap().contains(&b));
+    }
+}
