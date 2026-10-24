@@ -117,3 +117,157 @@ pub fn repack(repo: &Repo, opts: &RepackOptions) -> Result<RepackReport> {
     store.invalidate_packs();
     Ok(report)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::object::Kind;
+    use crate::testutil::{commit_file, repo};
+
+    fn history(name: &str, n: usize) -> (Repo, Vec<Id>) {
+        let r = repo(name);
+        let body: String = (0..300)
+            .map(|i| format!("line {i} of the shared document\n"))
+            .collect();
+        let mut ids = Vec::new();
+        for v in 0..n {
+            let text = body.replacen("line 7 ", &format!("LINE {v} "), 1);
+            ids.push(commit_file(&r, "doc.txt", &text, &format!("version {v}")));
+        }
+        (r, ids)
+    }
+
+    fn total_loose_bytes(r: &Repo) -> u64 {
+        r.store
+            .loose_ids()
+            .unwrap()
+            .iter()
+            .map(|i| r.store.loose_size(i).unwrap())
+            .sum()
+    }
+
+    #[test]
+    fn repack_moves_loose_objects_into_a_pack_and_keeps_them_readable() {
+        let (r, ids) = history("repack-basic", 8);
+        let before = r.store.all_ids().unwrap();
+        let loose_bytes = total_loose_bytes(&r);
+        let rep = repack(&r, &RepackOptions::default()).unwrap();
+        assert_eq!(rep.packed, before.len());
+        assert!(rep.deltas > 0);
+        assert!(
+            rep.pack_bytes < loose_bytes,
+            "{} vs {loose_bytes}",
+            rep.pack_bytes
+        );
+        // Without --delete the loose copies remain.
+        assert_eq!(r.store.loose_ids().unwrap().len(), before.len());
+        assert_eq!(r.store.all_ids().unwrap(), before);
+        for id in &ids {
+            assert!(r.read_commit(id).is_ok());
+        }
+    }
+
+    #[test]
+    fn delete_removes_the_now_redundant_loose_objects() {
+        let (r, _) = history("repack-delete", 5);
+        let before = r.store.all_ids().unwrap();
+        let rep = repack(
+            &r,
+            &RepackOptions {
+                delete: true,
+                ..RepackOptions::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(rep.loose_removed, before.len());
+        assert!(r.store.loose_ids().unwrap().is_empty());
+        assert_eq!(r.store.all_ids().unwrap(), before);
+        // Everything still resolves through the working repository API.
+        assert_eq!(r.resolve("HEAD~4").unwrap(), r.resolve("main~4").unwrap());
+        let stale = r.store.pack_dir();
+        assert_eq!(std::fs::read_dir(stale).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn a_second_repack_only_packs_new_objects() {
+        let (r, _) = history("repack-incremental", 3);
+        let opts = RepackOptions {
+            delete: true,
+            ..RepackOptions::default()
+        };
+        repack(&r, &opts).unwrap();
+        commit_file(&r, "new.txt", "fresh\n", "later");
+        let rep = repack(&r, &opts).unwrap();
+        assert_eq!(rep.packed, 3); // commit, tree, blob
+        assert_eq!(r.store.packs().len(), 2);
+        let again = repack(&r, &opts).unwrap();
+        assert_eq!(again, RepackReport::default());
+    }
+
+    #[test]
+    fn repack_all_merges_packs_and_drops_the_old_ones() {
+        let (r, _) = history("repack-all", 4);
+        let opts = RepackOptions {
+            delete: true,
+            ..RepackOptions::default()
+        };
+        repack(&r, &opts).unwrap();
+        commit_file(&r, "second.txt", "more\n", "next");
+        repack(&r, &opts).unwrap();
+        assert_eq!(r.store.packs().len(), 2);
+        let before = r.store.all_ids().unwrap();
+        let rep = repack(
+            &r,
+            &RepackOptions {
+                all: true,
+                delete: true,
+                ..RepackOptions::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(rep.packed, before.len());
+        assert_eq!(rep.packs_removed, 2);
+        assert_eq!(r.store.packs().len(), 1);
+        assert_eq!(r.store.all_ids().unwrap(), before);
+    }
+
+    #[test]
+    fn repack_all_twice_is_stable() {
+        let (r, _) = history("repack-stable", 3);
+        let opts = RepackOptions {
+            all: true,
+            delete: true,
+            ..RepackOptions::default()
+        };
+        let first = repack(&r, &opts).unwrap();
+        let second = repack(&r, &opts).unwrap();
+        assert_eq!(first.pack, second.pack);
+        assert_eq!(second.packs_removed, 0);
+        assert_eq!(r.store.packs().len(), 1);
+    }
+
+    #[test]
+    fn repacking_an_empty_repository_does_nothing() {
+        let r = repo("repack-empty");
+        assert_eq!(
+            repack(&r, &RepackOptions::default()).unwrap(),
+            RepackReport::default()
+        );
+    }
+
+    #[test]
+    fn objects_written_after_a_repack_are_not_lost() {
+        let (r, _) = history("repack-after", 2);
+        repack(
+            &r,
+            &RepackOptions {
+                delete: true,
+                ..RepackOptions::default()
+            },
+        )
+        .unwrap();
+        let id = r.store.write(Kind::Blob, b"written after").unwrap();
+        assert!(r.store.contains_loose(&id));
+        assert_eq!(r.store.read(&id).unwrap().1, b"written after");
+    }
+}
