@@ -74,12 +74,21 @@ impl Repo {
     }
 
     pub fn set_head_branch(&self, name: &str) -> Result<()> {
+        let old = self.head_commit().ok().flatten();
         fs::write(self.dir.join("HEAD"), format!("ref: refs/heads/{name}\n"))?;
+        let new = self.read_ref(&format!("refs/heads/{name}"))?;
+        if old != new {
+            self.reflog_append("HEAD", old, new)?;
+        }
         Ok(())
     }
 
     pub fn set_head_detached(&self, id: &Id) -> Result<()> {
+        let old = self.head_commit().ok().flatten();
         fs::write(self.dir.join("HEAD"), format!("{id}\n"))?;
+        if old != Some(*id) {
+            self.reflog_append("HEAD", old, Some(*id))?;
+        }
         Ok(())
     }
 
@@ -92,11 +101,20 @@ impl Repo {
     }
 
     pub fn write_ref(&self, full: &str, id: &Id) -> Result<()> {
+        let old = self.read_ref(full).ok().flatten();
         let path = self.dir.join(full);
         fs::create_dir_all(path.parent().expect("ref path has a parent"))?;
         let tmp = path.with_extension("tmp");
         fs::write(&tmp, format!("{id}\n"))?;
         fs::rename(&tmp, &path)?;
+        if old != Some(*id) && full.starts_with("refs/heads/") {
+            self.reflog_append(full, old, Some(*id))?;
+            if let Ok(Head::Branch(b)) = self.head() {
+                if full == format!("refs/heads/{b}") {
+                    self.reflog_append("HEAD", old, Some(*id))?;
+                }
+            }
+        }
         Ok(())
     }
 
@@ -106,6 +124,9 @@ impl Repo {
             return Ok(false);
         }
         fs::remove_file(&path)?;
+        if full.starts_with("refs/heads/") {
+            self.reflog_delete(full)?;
+        }
         // Drop now-empty namespace directories such as refs/heads/feature.
         let stop = self.dir.join("refs");
         let mut cur = path.parent().map(Path::to_path_buf);
