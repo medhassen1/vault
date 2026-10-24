@@ -76,3 +76,79 @@ pub fn count_objects(repo: &Repo) -> Result<Counts> {
 pub fn kib(bytes: u64) -> String {
     format!("{:.1} KiB", bytes as f64 / 1024.0)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gc::{gc, GcOptions};
+    use crate::repack::{repack, RepackOptions};
+    use crate::testutil::{commit_file, repo};
+
+    fn make(name: &str) -> Repo {
+        let r = repo(name);
+        for v in 0..5 {
+            let body: String = (0..200).map(|i| format!("line {i} of text\n")).collect();
+            commit_file(
+                &r,
+                "doc.txt",
+                &body.replacen("line 3 ", &format!("L{v} "), 1),
+                "v",
+            );
+        }
+        r
+    }
+
+    #[test]
+    fn a_fresh_repository_counts_zero_packs() {
+        let r = make("counts-loose");
+        let c = count_objects(&r).unwrap();
+        assert_eq!(c.loose, 15);
+        assert!(c.loose_bytes > 0);
+        assert_eq!((c.packs, c.packed, c.deltas), (0, 0, 0));
+        assert!(c.garbage.is_empty());
+        assert_eq!(
+            count_objects(&repo("counts-empty")).unwrap(),
+            Counts::default()
+        );
+    }
+
+    #[test]
+    fn packing_moves_the_counts_and_finds_deltas() {
+        let r = make("counts-packed");
+        gc(&r, &GcOptions::default()).unwrap();
+        let c = count_objects(&r).unwrap();
+        assert_eq!((c.loose, c.packs, c.packed), (0, 1, 15));
+        assert!(c.deltas >= 3, "{c:?}");
+        assert!(c.max_delta_depth >= 1);
+        assert!(c.pack_bytes > 0);
+    }
+
+    #[test]
+    fn loose_copies_of_packed_objects_are_counted_as_prunable() {
+        let r = make("counts-prunable");
+        repack(&r, &RepackOptions::default()).unwrap();
+        let c = count_objects(&r).unwrap();
+        assert_eq!(c.prune_packable, 15);
+        assert_eq!(c.loose, 15);
+    }
+
+    #[test]
+    fn stray_files_are_reported_as_garbage() {
+        let r = make("counts-garbage");
+        gc(&r, &GcOptions::default()).unwrap();
+        std::fs::write(r.store.pack_dir().join("tmp-1-x.pack"), b"x").unwrap();
+        std::fs::write(r.store.pack_dir().join("pack-dead.pack"), b"x").unwrap();
+        let id = r.store.write(crate::object::Kind::Blob, b"loose").unwrap();
+        let h = id.to_hex();
+        std::fs::write(r.dir.join("objects").join(&h[..2]).join("tmp-9-y"), b"x").unwrap();
+        let c = count_objects(&r).unwrap();
+        assert_eq!(c.garbage.len(), 3, "{:?}", c.garbage);
+    }
+
+    #[test]
+    fn kib_formatting() {
+        assert_eq!(kib(0), "0.0 KiB");
+        assert_eq!(kib(1536), "1.5 KiB");
+        assert_eq!(kib(10 * 1024), "10.0 KiB");
+    }
+}
