@@ -51,3 +51,48 @@ impl Expiry {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_keywords_and_units() {
+        assert_eq!(Expiry::parse("now").unwrap(), Expiry::Now);
+        assert_eq!(Expiry::parse("NEVER").unwrap(), Expiry::Never);
+        assert_eq!(Expiry::parse("90").unwrap(), Expiry::Age(90));
+        assert_eq!(Expiry::parse("10s").unwrap(), Expiry::Age(10));
+        assert_eq!(Expiry::parse("5m").unwrap(), Expiry::Age(300));
+        assert_eq!(Expiry::parse("2h").unwrap(), Expiry::Age(7200));
+        assert_eq!(Expiry::parse("3d").unwrap(), Expiry::Age(259_200));
+        assert_eq!(Expiry::parse("2.weeks").unwrap(), Expiry::Age(1_209_600));
+        assert_eq!(Expiry::parse("1 day").unwrap(), Expiry::Age(86_400));
+        assert_eq!(Expiry::parse(" 14.days ").unwrap(), Expiry::Age(1_209_600));
+    }
+
+    #[test]
+    fn rejects_nonsense() {
+        for bad in [
+            "",
+            "soon",
+            "-1d",
+            "3fortnights",
+            "d",
+            "99999999999999999999d",
+        ] {
+            assert!(Expiry::parse(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn expiry_decisions() {
+        assert!(Expiry::Now.is_expired(100, 100));
+        assert!(!Expiry::Never.is_expired(0, 1_000_000));
+        let a = Expiry::Age(60);
+        assert!(!a.is_expired(100, 159));
+        assert!(a.is_expired(100, 160));
+        assert!(a.is_expired(100, 5000));
+        // A timestamp in the future is never old enough.
+        assert!(!a.is_expired(500, 100));
+    }
+}
