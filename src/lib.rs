@@ -22,6 +22,7 @@ pub mod diff;
 pub mod diffview;
 pub mod error;
 pub mod expiry;
+pub mod fault;
 pub mod fileops;
 pub mod graph;
 pub mod hex;
