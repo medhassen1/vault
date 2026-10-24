@@ -1,0 +1,181 @@
+//! Writing packs: choosing delta bases and laying out the files.
+
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+use crate::compress;
+use crate::crc32::crc32;
+use crate::error::Result;
+use crate::id::Id;
+use crate::object::Kind;
+use crate::pack::{self, EntryType};
+use crate::packidx::{PackIndex, Slot};
+use crate::sha256;
+
+/// An object queued for packing.
+#[derive(Clone, Debug)]
+pub struct Packable {
+    pub id: Id,
+    pub kind: Kind,
+    pub body: Vec<u8>,
+    /// File name the object was found under, used to put similar files
+    /// next to each other when choosing delta bases. May be empty.
+    pub hint: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct WriteOptions {
+    /// How many earlier objects each object is compared against.
+    pub window: usize,
+    /// Longest chain of deltas leading back to a full object.
+    pub max_depth: usize,
+    /// Set to false to store every object in full.
+    pub deltas: bool,
+}
+
+impl Default for WriteOptions {
+    fn default() -> Self {
+        WriteOptions {
+            window: 10,
+            max_depth: 50,
+            deltas: true,
+        }
+    }
+}
+
+/// What `write_pack` produced.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PackInfo {
+    /// Pack name without extension, e.g. `pack-3f2a...`.
+    pub name: String,
+    pub pack_path: PathBuf,
+    pub idx_path: PathBuf,
+    pub objects: usize,
+    pub deltas: usize,
+    /// Size of the `.pack` file in bytes.
+    pub bytes: u64,
+}
+
+/// One object's place in the plan: stored in full, or as a delta against
+/// another planned object.
+#[derive(Clone, Debug)]
+struct Planned {
+    object: usize,
+    base: Option<usize>,
+    /// Delta bytes when `base` is set, else unused.
+    delta: Vec<u8>,
+}
+
+fn kind_rank(kind: Kind) -> u8 {
+    EntryType::of_kind(kind).code()
+}
+
+/// Order objects so likely delta partners are neighbours: by kind, then by
+/// file name hint, then largest first.
+fn layout_order(objects: &[Packable]) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..objects.len()).collect();
+    order.sort_by(|&a, &b| {
+        let (x, y) = (&objects[a], &objects[b]);
+        kind_rank(x.kind)
+            .cmp(&kind_rank(y.kind))
+            .then_with(|| x.hint.cmp(&y.hint))
+            .then_with(|| y.body.len().cmp(&x.body.len()))
+            .then_with(|| x.id.cmp(&y.id))
+    });
+    order
+}
+
+fn plan(objects: &[Packable], _opts: &WriteOptions) -> Vec<Planned> {
+    layout_order(objects)
+        .into_iter()
+        .map(|object| Planned {
+            object,
+            base: None,
+            delta: Vec::new(),
+        })
+        .collect()
+}
+
+fn sync_dir(dir: &Path) {
+    if let Ok(d) = fs::File::open(dir) {
+        let _ = d.sync_all();
+    }
+}
+
+/// Write `objects` as one pack plus its index into `dir`. Returns `None`
+/// when there is nothing to pack. The `.idx` appears last, so a pack
+/// without an index is an unfinished write and is ignored by readers.
+pub fn write_pack(
+    dir: &Path,
+    objects: Vec<Packable>,
+    opts: &WriteOptions,
+) -> Result<Option<PackInfo>> {
+    if objects.is_empty() {
+        return Ok(None);
+    }
+    fs::create_dir_all(dir)?;
+    let planned = plan(&objects, opts);
+
+    let mut file = Vec::new();
+    file.extend_from_slice(pack::MAGIC);
+    file.extend_from_slice(&pack::VERSION.to_be_bytes());
+    file.extend_from_slice(&(planned.len() as u32).to_be_bytes());
+    let mut slots = Vec::with_capacity(planned.len());
+    let mut deltas = 0;
+    for p in &planned {
+        let obj = &objects[p.object];
+        let entry = match p.base {
+            Some(b) => {
+                deltas += 1;
+                encode_delta(&objects[b].id, &p.delta)
+            }
+            None => {
+                let comp = compress::compress(&obj.body);
+                pack::encode_entry(
+                    EntryType::of_kind(obj.kind),
+                    obj.body.len() as u64,
+                    None,
+                    &comp,
+                )
+            }
+        };
+        slots.push(Slot {
+            id: obj.id,
+            crc: crc32(&entry),
+            offset: file.len() as u64,
+        });
+        file.extend_from_slice(&entry);
+    }
+    let checksum = sha256::digest(&file);
+    file.extend_from_slice(&checksum);
+
+    let index = PackIndex::build(slots, checksum)?;
+    let name = format!("pack-{}", &crate::hex::encode(&checksum)[..32]);
+    let pack_path = dir.join(format!("{name}.pack"));
+    let idx_path = dir.join(format!("{name}.idx"));
+    let tag = format!("{}-{}", std::process::id(), &name[5..13]);
+    let tmp_pack = dir.join(format!("tmp-{tag}.pack"));
+    let tmp_idx = dir.join(format!("tmp-{tag}.idx"));
+    for (path, bytes) in [(&tmp_pack, &file), (&tmp_idx, &index.encode())] {
+        let mut f = fs::File::create(path)?;
+        f.write_all(bytes)?;
+        f.sync_all()?;
+    }
+    fs::rename(&tmp_pack, &pack_path)?;
+    fs::rename(&tmp_idx, &idx_path)?;
+    sync_dir(dir);
+    Ok(Some(PackInfo {
+        name,
+        pack_path,
+        idx_path,
+        objects: planned.len(),
+        deltas,
+        bytes: file.len() as u64,
+    }))
+}
+
+fn encode_delta(base: &Id, delta: &[u8]) -> Vec<u8> {
+    let comp = compress::compress(delta);
+    pack::encode_entry(EntryType::Delta, delta.len() as u64, Some(base), &comp)
+}
