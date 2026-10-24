@@ -36,6 +36,7 @@ pub mod object;
 pub mod opstate;
 pub mod pack;
 pub mod packidx;
+pub mod packread;
 pub mod packwrite;
 pub mod pick;
 pub mod rebase;
