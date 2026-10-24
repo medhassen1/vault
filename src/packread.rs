@@ -249,3 +249,151 @@ impl Pack {
         Ok(Some((kind, body)))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::object;
+    use crate::packwrite::{write_pack, Packable, WriteOptions};
+    use crate::store::temp_dir;
+    use std::fs;
+
+    fn make(name: &str, n: usize) -> (PathBuf, Vec<Packable>) {
+        let dir = temp_dir(name);
+        let objs: Vec<Packable> = (0..n)
+            .map(|i| {
+                let body = format!("object {i}\n{}", "payload line\n".repeat(30 + i)).into_bytes();
+                Packable {
+                    id: object::hash(Kind::Blob, &body),
+                    kind: Kind::Blob,
+                    body,
+                    hint: "f".into(),
+                }
+            })
+            .collect();
+        let info = write_pack(&dir, objs.clone(), &WriteOptions::default())
+            .unwrap()
+            .unwrap();
+        (info.idx_path, objs)
+    }
+
+    #[test]
+    fn a_fresh_pack_verifies_clean() {
+        let (idx, _) = make("pr-clean", 20);
+        let pack = Pack::open(&idx).unwrap();
+        assert!(pack.verify().unwrap().is_empty());
+        assert_eq!(pack.index().len(), 20);
+        assert!(pack.len_bytes() > 100);
+        assert_eq!(pack.idx_path(), idx);
+    }
+
+    #[test]
+    fn flipping_any_data_byte_is_noticed() {
+        let (idx, objs) = make("pr-flip", 6);
+        let pack_path = idx.with_extension("pack");
+        let original = fs::read(&pack_path).unwrap();
+        for at in (0..original.len() - TRAILER_LEN).step_by(17) {
+            let mut bytes = original.clone();
+            bytes[at] ^= 0x40;
+            fs::write(&pack_path, &bytes).unwrap();
+            let outcome = Pack::open(&idx).and_then(|p| {
+                let mut problems = p.verify()?;
+                for o in &objs {
+                    match p.read(&o.id) {
+                        Ok(Some((_, body))) if body == o.body => {}
+                        _ => problems.push("read failed".into()),
+                    }
+                }
+                Ok(problems)
+            });
+            match outcome {
+                Err(_) => {}
+                Ok(problems) => assert!(!problems.is_empty(), "flip at {at} unnoticed"),
+            }
+        }
+    }
+
+    #[test]
+    fn truncated_and_mismatched_packs_do_not_open() {
+        let (idx, _) = make("pr-trunc", 4);
+        let pack_path = idx.with_extension("pack");
+        let original = fs::read(&pack_path).unwrap();
+        for cut in [0, 5, 11, 40, original.len() - 1] {
+            fs::write(&pack_path, &original[..cut]).unwrap();
+            assert!(Pack::open(&idx).is_err(), "cut {cut}");
+        }
+        fs::remove_file(&pack_path).unwrap();
+        let err = Pack::open(&idx).unwrap_err();
+        assert!(err.to_string().contains("no pack file"));
+    }
+
+    #[test]
+    fn index_of_a_different_pack_is_rejected() {
+        let (idx_a, _) = make("pr-mix-a", 3);
+        let (idx_b, _) = make("pr-mix-b", 5);
+        fs::copy(idx_b.with_extension("pack"), idx_a.with_extension("pack")).unwrap();
+        assert!(Pack::open(&idx_a).is_err());
+    }
+
+    /// Hand-assemble a pack from raw entries so tests can build malformed ones.
+    fn assemble(name: &str, entries: Vec<(Id, Vec<u8>)>) -> PathBuf {
+        use crate::packidx::{PackIndex, Slot};
+        let dir = temp_dir(name);
+        let mut file = Vec::new();
+        file.extend_from_slice(pack::MAGIC);
+        file.extend_from_slice(&pack::VERSION.to_be_bytes());
+        file.extend_from_slice(&(entries.len() as u32).to_be_bytes());
+        let mut slots = Vec::new();
+        for (id, bytes) in &entries {
+            slots.push(Slot {
+                id: *id,
+                crc: crate::crc32::crc32(bytes),
+                offset: file.len() as u64,
+            });
+            file.extend_from_slice(bytes);
+        }
+        let sum = crate::sha256::digest(&file);
+        file.extend_from_slice(&sum);
+        let idx = dir.join("pack-test.idx");
+        fs::write(dir.join("pack-test.pack"), &file).unwrap();
+        fs::write(&idx, PackIndex::build(slots, sum).unwrap().encode()).unwrap();
+        idx
+    }
+
+    #[test]
+    fn a_delta_whose_base_is_missing_fails_cleanly() {
+        let d = crate::delta::create(b"some base text that is long enough", b"target");
+        let comp = compress::compress(&d);
+        let entry = pack::encode_entry(EntryType::Delta, d.len() as u64, Some(&Id([9; 32])), &comp);
+        let id = Id([1; 32]);
+        let idx = assemble("pr-nobase", vec![(id, entry)]);
+        let pack = Pack::open(&idx).unwrap();
+        let err = pack.read(&id).unwrap_err();
+        assert!(err.to_string().contains("missing"), "{err}");
+        assert!(pack.depth(&id).is_err());
+    }
+
+    #[test]
+    fn a_delta_cycle_is_cut_off_by_the_depth_limit() {
+        let (a, b) = (Id([1; 32]), Id([2; 32]));
+        let d = crate::delta::create(b"x", b"x");
+        let comp = compress::compress(&d);
+        let ea = pack::encode_entry(EntryType::Delta, d.len() as u64, Some(&b), &comp);
+        let eb = pack::encode_entry(EntryType::Delta, d.len() as u64, Some(&a), &comp);
+        let idx = assemble("pr-cycle", vec![(a, ea), (b, eb)]);
+        let pack = Pack::open(&idx).unwrap();
+        assert!(pack.read(&a).unwrap_err().to_string().contains("deeper"));
+        assert!(pack.depth(&b).unwrap_err().to_string().contains("too deep"));
+    }
+
+    #[test]
+    fn lying_length_headers_are_rejected() {
+        let comp = compress::compress(b"hello");
+        let id = Id([3; 32]);
+        let liar = pack::encode_entry(EntryType::Blob, 99, None, &comp);
+        let idx = assemble("pr-liar", vec![(id, liar)]);
+        let pack = Pack::open(&idx).unwrap();
+        assert!(pack.read(&id).is_err());
+        assert!(!pack.verify().unwrap().is_empty());
+    }
+}
