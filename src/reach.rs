@@ -112,6 +112,42 @@ pub struct Walk {
     pub unreadable: Vec<(Id, String)>,
 }
 
+/// Walk everything the repository references and refuse to continue if the
+/// graph is damaged. Destructive commands call this first, so they never
+/// delete objects on the strength of an incomplete picture.
+pub fn walk_checked(repo: &Repo) -> Result<Walk> {
+    let roots = roots(repo)?;
+    let w = walk(&repo.store, &roots);
+    // A root nobody else mentions may legitimately be gone (it was pruned
+    // earlier but a reflog still names it); a referenced object may not.
+    let broken: Vec<String> = w
+        .missing
+        .iter()
+        .filter(|(from, _)| from.is_some())
+        .map(|(from, id)| {
+            format!(
+                "{} is missing (referenced by {})",
+                id.short(12),
+                from.map(|f| f.short(12)).unwrap_or_default()
+            )
+        })
+        .chain(
+            w.unreadable
+                .iter()
+                .map(|(id, why)| format!("{} is unreadable: {why}", id.short(12))),
+        )
+        .collect();
+    if broken.is_empty() {
+        return Ok(w);
+    }
+    let shown: Vec<&str> = broken.iter().take(5).map(String::as_str).collect();
+    Err(Error::corrupt(format!(
+        "refusing to continue: {} problem(s) in the object graph, for example {}; run `vault fsck`",
+        broken.len(),
+        shown.join("; ")
+    )))
+}
+
 /// Walk commits, trees and blobs reachable from `roots`. Problems are
 /// recorded in the result instead of aborting the walk.
 pub fn walk(store: &Store, roots: &[Id]) -> Walk {
