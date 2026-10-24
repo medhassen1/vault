@@ -24,6 +24,7 @@ pub mod error;
 pub mod expiry;
 pub mod fault;
 pub mod fileops;
+pub mod gc;
 pub mod graph;
 pub mod hex;
 pub mod history;
