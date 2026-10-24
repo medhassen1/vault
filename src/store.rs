@@ -105,7 +105,7 @@ impl Store {
         let framed = object::frame(kind, body);
         let id = Id(sha256::digest(&framed));
         let path = self.path_for(&id);
-        if path.is_file() {
+        if path.is_file() || self.packs().iter().any(|p| p.contains(&id)) {
             return Ok(id);
         }
         let dir = path.parent().expect("object path has a parent");
@@ -285,6 +285,89 @@ mod tests {
         bytes[last] ^= 0x01;
         fs::write(&path, bytes).unwrap();
         assert!(s.read(&id).unwrap_err().to_string().contains("corrupt"));
+    }
+
+    fn pack_objects(store: &Store, items: &[(Kind, &[u8])]) -> Vec<Id> {
+        use crate::packwrite::{write_pack, Packable, WriteOptions};
+        let objs: Vec<Packable> = items
+            .iter()
+            .map(|(k, b)| Packable {
+                id: object::hash(*k, b),
+                kind: *k,
+                body: b.to_vec(),
+                hint: String::new(),
+            })
+            .collect();
+        let ids = objs.iter().map(|o| o.id).collect();
+        write_pack(&store.pack_dir(), objs, &WriteOptions::default()).unwrap();
+        store.invalidate_packs();
+        ids
+    }
+
+    #[test]
+    fn packed_objects_are_readable_and_listed() {
+        let s = Store::new(temp_dir("store-packed").join("objects"));
+        let loose = s.write(Kind::Blob, b"loose one").unwrap();
+        let ids = pack_objects(
+            &s,
+            &[(Kind::Blob, b"packed one"), (Kind::Tree, b"packed tree")],
+        );
+        assert!(s.contains(&ids[0]) && !s.contains_loose(&ids[0]));
+        assert_eq!(
+            s.read(&ids[0]).unwrap(),
+            (Kind::Blob, b"packed one".to_vec())
+        );
+        assert_eq!(s.read(&ids[1]).unwrap().0, Kind::Tree);
+        let mut want = vec![loose, ids[0], ids[1]];
+        want.sort();
+        assert_eq!(s.all_ids().unwrap(), want);
+        assert_eq!(s.loose_ids().unwrap(), vec![loose]);
+        assert_eq!(s.packed_ids().len(), 2);
+    }
+
+    #[test]
+    fn writing_an_object_that_is_already_packed_creates_no_loose_file() {
+        let s = Store::new(temp_dir("store-nodup").join("objects"));
+        let ids = pack_objects(&s, &[(Kind::Blob, b"already packed")]);
+        let again = s.write(Kind::Blob, b"already packed").unwrap();
+        assert_eq!(again, ids[0]);
+        assert!(s.loose_ids().unwrap().is_empty());
+    }
+
+    #[test]
+    fn prefix_resolution_sees_packed_objects() {
+        let s = Store::new(temp_dir("store-packprefix").join("objects"));
+        let ids = pack_objects(&s, &[(Kind::Blob, b"find me by prefix")]);
+        assert_eq!(s.resolve_prefix(&ids[0].to_hex()[..10]).unwrap(), ids[0]);
+    }
+
+    #[test]
+    fn loose_copy_wins_when_both_exist() {
+        let s = Store::new(temp_dir("store-both").join("objects"));
+        let ids = pack_objects(&s, &[(Kind::Blob, b"in both places")]);
+        // Force a loose duplicate by writing past the pack check.
+        let framed = object::frame(Kind::Blob, b"in both places");
+        let path = s.path_for(&ids[0]);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, compress::compress(&framed)).unwrap();
+        assert_eq!(s.all_ids().unwrap(), vec![ids[0]]);
+        assert_eq!(s.read(&ids[0]).unwrap().1, b"in both places");
+    }
+
+    #[test]
+    fn a_tampered_packed_object_is_reported_corrupt() {
+        let s = Store::new(temp_dir("store-packtamper").join("objects"));
+        let ids = pack_objects(&s, &[(Kind::Blob, b"x".repeat(500).as_slice())]);
+        let pack = s.packs().remove(0);
+        let path = pack.pack_path().to_path_buf();
+        drop(pack);
+        let mut bytes = fs::read(&path).unwrap();
+        let mid = bytes.len() / 2;
+        bytes[mid] ^= 0xff;
+        fs::write(&path, bytes).unwrap();
+        s.invalidate_packs();
+        // Either the pack no longer opens (not found) or the read reports corruption.
+        assert!(s.read(&ids[0]).is_err());
     }
 
     #[test]
