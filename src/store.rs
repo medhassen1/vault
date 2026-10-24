@@ -109,10 +109,20 @@ impl Store {
 
     /// Store an object and return its id. Writing an existing object is a no-op.
     pub fn write(&self, kind: Kind, body: &[u8]) -> Result<Id> {
+        let id = object::hash(kind, body);
+        if self.path_for(&id).is_file() || self.packs().iter().any(|p| p.contains(&id)) {
+            return Ok(id);
+        }
+        self.write_loose(kind, body)
+    }
+
+    /// Store an object as a loose file even if a pack already holds it.
+    /// Maintenance uses this to keep objects alive while packs are removed.
+    pub fn write_loose(&self, kind: Kind, body: &[u8]) -> Result<Id> {
         let framed = object::frame(kind, body);
         let id = Id(sha256::digest(&framed));
         let path = self.path_for(&id);
-        if path.is_file() || self.packs().iter().any(|p| p.contains(&id)) {
+        if path.is_file() {
             return Ok(id);
         }
         let dir = path.parent().expect("object path has a parent");

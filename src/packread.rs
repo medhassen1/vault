@@ -103,6 +103,13 @@ impl Pack {
         &self.index
     }
 
+    /// Modification time of the pack file, in Unix seconds.
+    pub fn mtime(&self) -> Result<i64> {
+        Ok(crate::store::unix_secs(
+            std::fs::metadata(&self.pack_path)?.modified()?,
+        ))
+    }
+
     pub fn len_bytes(&self) -> u64 {
         self.len
     }
