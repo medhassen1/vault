@@ -154,6 +154,35 @@ impl Pack {
         Ok((h, raw))
     }
 
+    /// Check the whole pack against its index: the trailing checksum, each
+    /// entry's CRC, and that every entry parses and inflates. Returns the
+    /// problems found (empty when the pack is sound).
+    pub fn verify(&self) -> Result<Vec<String>> {
+        let mut problems = Vec::new();
+        let mut all = vec![0u8; (self.len - TRAILER_LEN as u64) as usize];
+        self.file.read_exact_at(&mut all, 0)?;
+        if crate::sha256::digest(&all) != *self.index.pack_checksum() {
+            problems.push(format!("{}: pack checksum mismatch", self.name));
+        }
+        for slot in self.index.slots() {
+            match self.entry_bytes(slot.offset) {
+                Err(e) => problems.push(format!("{}: {}: {e}", self.name, slot.id.short(12))),
+                Ok(bytes) => {
+                    if crate::crc32::crc32(&bytes) != slot.crc {
+                        problems.push(format!(
+                            "{}: {}: entry CRC mismatch",
+                            self.name,
+                            slot.id.short(12)
+                        ));
+                    } else if let Err(e) = self.payload_at(slot.offset) {
+                        problems.push(format!("{}: {}: {e}", self.name, slot.id.short(12)));
+                    }
+                }
+            }
+        }
+        Ok(problems)
+    }
+
     /// Number of deltas between `id` and a full object (0 for a full object).
     pub fn depth(&self, id: &Id) -> Result<Option<usize>> {
         let Some(mut at) = self.index.find(id) else {
