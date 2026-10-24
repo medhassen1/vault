@@ -17,6 +17,23 @@ pub fn put(r: &Repo, rel: &str, content: &str) {
     worktree::write_file(r, rel, Mode::File, content.as_bytes()).unwrap();
 }
 
+/// Write a file, stage it and commit, returning the new commit's id. Commit
+/// times increase by a minute per call so history order is unambiguous.
+pub fn commit_file(r: &Repo, name: &str, content: &str, msg: &str) -> crate::id::Id {
+    use std::sync::atomic::{AtomicI64, Ordering};
+    static CLOCK: AtomicI64 = AtomicI64::new(1_700_000_000);
+    put(r, name, content);
+    crate::stage::add(r, &r.root, &[name.to_string()]).unwrap();
+    let opts = crate::stage::CommitOptions {
+        message: msg.into(),
+        all: false,
+        allow_empty: false,
+        time: Some(CLOCK.fetch_add(60, Ordering::SeqCst)),
+        amend: false,
+    };
+    crate::stage::commit(r, &opts, &mut Vec::new()).unwrap()
+}
+
 pub fn read(r: &Repo, rel: &str) -> String {
     String::from_utf8(worktree::read_file(r, rel).unwrap()).unwrap()
 }
