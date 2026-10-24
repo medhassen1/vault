@@ -132,6 +132,34 @@ impl Repo {
         }
     }
 
+    /// Drop entries at least as old as `expiry` from every reflog. Returns
+    /// how many were removed. Logs that become empty are deleted.
+    pub fn reflog_expire(&self, expiry: crate::expiry::Expiry) -> Result<usize> {
+        let now = self.now();
+        let mut removed = 0;
+        for name in self.reflog_names()? {
+            let entries = self.reflog_read(&name)?;
+            let keep: Vec<&Entry> = entries
+                .iter()
+                .filter(|e| !expiry.is_expired(e.time, now))
+                .collect();
+            if keep.len() == entries.len() {
+                continue;
+            }
+            removed += entries.len() - keep.len();
+            if keep.is_empty() {
+                self.reflog_delete(&name)?;
+            } else {
+                let text: String = keep.iter().map(|e| e.to_line()).collect();
+                let path = self.log_path(&name);
+                let tmp = path.with_extension("tmp");
+                fs::write(&tmp, text)?;
+                fs::rename(&tmp, &path)?;
+            }
+        }
+        Ok(removed)
+    }
+
     /// Names of every ref that has a reflog.
     pub fn reflog_names(&self) -> Result<Vec<String>> {
         let base = self.dir.join(LOGS_DIR);
