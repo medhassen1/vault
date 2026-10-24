@@ -298,4 +298,139 @@ mod tests {
         let mut pos = 0;
         assert!(read_varint(&[0xff; 12], &mut pos).is_err());
     }
+
+    /// Small deterministic generator so failures reproduce.
+    struct Rng(u64);
+
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+
+        fn below(&mut self, n: usize) -> usize {
+            (self.next() % n as u64) as usize
+        }
+
+        fn bytes(&mut self, n: usize) -> Vec<u8> {
+            (0..n).map(|_| (self.next() >> 24) as u8).collect()
+        }
+    }
+
+    fn round_trip(base: &[u8], target: &[u8]) -> usize {
+        let d = create(base, target);
+        assert_eq!(apply(base, &d).unwrap(), target);
+        d.len()
+    }
+
+    #[test]
+    fn identical_inputs_make_a_tiny_delta() {
+        let data: Vec<u8> = (0..5000u32).map(|i| (i * 7 % 251) as u8).collect();
+        let size = round_trip(&data, &data);
+        assert!(size < 20, "{size}");
+    }
+
+    #[test]
+    fn small_edit_makes_a_small_delta() {
+        let mut rng = Rng(7);
+        let base = rng.bytes(20_000);
+        let mut target = base.clone();
+        target.splice(10_000..10_010, b"EDITED-TEXT".iter().copied());
+        let size = round_trip(&base, &target);
+        assert!(size < 60, "{size}");
+    }
+
+    #[test]
+    fn insertion_at_the_front_and_deletion_in_the_middle() {
+        let mut rng = Rng(11);
+        let base = rng.bytes(8000);
+        let mut front = b"prefix line\n".to_vec();
+        front.extend_from_slice(&base);
+        assert!(round_trip(&base, &front) < 60);
+        let mut cut = base.clone();
+        cut.drain(3000..4000);
+        assert!(round_trip(&base, &cut) < 40);
+    }
+
+    #[test]
+    fn unrelated_data_still_round_trips() {
+        let mut rng = Rng(3);
+        let a = rng.bytes(3000);
+        let b = rng.bytes(2000);
+        let size = round_trip(&a, &b);
+        assert!(size >= b.len());
+    }
+
+    #[test]
+    fn tiny_and_empty_inputs_round_trip() {
+        round_trip(b"", b"");
+        round_trip(b"", b"target");
+        round_trip(b"base", b"");
+        round_trip(b"short", b"shorter");
+        round_trip(&[1u8; 15], &[1u8; 16]);
+        round_trip(&[1u8; 16], &[1u8; 15]);
+    }
+
+    #[test]
+    fn repeated_blocks_do_not_blow_up() {
+        let base = vec![0u8; 100_000];
+        let mut target = vec![0u8; 100_000];
+        target[50_000] = 1;
+        let size = round_trip(&base, &target);
+        assert!(size < 64, "{size}");
+    }
+
+    #[test]
+    fn random_edits_always_round_trip() {
+        let mut rng = Rng(0xdead_beef);
+        for case in 0..200 {
+            let base_len = rng.below(3000);
+            let base = rng.bytes(base_len);
+            let mut target = base.clone();
+            for _ in 0..rng.below(6) {
+                let at = if target.is_empty() {
+                    0
+                } else {
+                    rng.below(target.len())
+                };
+                match rng.below(3) {
+                    0 => {
+                        let n = rng.below(40);
+                        let ins = rng.bytes(n);
+                        target.splice(at..at, ins);
+                    }
+                    1 => {
+                        let end = (at + rng.below(60)).min(target.len());
+                        target.drain(at..end);
+                    }
+                    _ => {
+                        if !target.is_empty() {
+                            target[at] ^= 0x55;
+                        }
+                    }
+                }
+            }
+            let d = create(&base, &target);
+            assert_eq!(apply(&base, &d).unwrap(), target, "case {case}");
+        }
+    }
+
+    #[test]
+    fn random_garbage_deltas_never_panic() {
+        let mut rng = Rng(99);
+        let base = rng.bytes(500);
+        for _ in 0..2000 {
+            let n = rng.below(80);
+            let garbage = rng.bytes(n);
+            let _ = apply(&base, &garbage);
+            // A valid header followed by garbage instructions.
+            let mut d = Vec::new();
+            put_varint(&mut d, base.len() as u64);
+            put_varint(&mut d, rng.below(600) as u64);
+            d.extend_from_slice(&garbage);
+            let _ = apply(&base, &d);
+        }
+    }
 }
