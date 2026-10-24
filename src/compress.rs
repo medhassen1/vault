@@ -1,6 +1,12 @@
-//! A small LZSS compressor used for stored objects.
+//! A small LZSS compressor used for stored objects and pack entries.
 //!
-//! Layout: `varint(original_len)` followed by groups of one control byte and
+//! Two formats exist. Format 1 (what day 1 wrote) has a 4 KiB window.
+//! Format 2 starts with the marker `80 00 02`, which no format 1 stream can
+//! begin with (it would be a non-canonical zero length), and has a 64 KiB
+//! window and matches up to 258 bytes. `decompress` reads both; `compress`
+//! writes format 2.
+//!
+//! Format 1 layout: `varint(original_len)` followed by groups of one control byte and
 //! up to eight items. A set control bit means a literal byte; a clear bit
 //! means a two-byte match: 12 bits of `distance - 1` and 4 bits of
 //! `length - 3` (so lengths 3 to 18, distances 1 to 4096).
@@ -78,7 +84,7 @@ pub fn compress(data: &[u8]) -> Vec<u8> {
     out
 }
 
-pub fn decompress(data: &[u8]) -> Result<Vec<u8>> {
+fn decompress_v1(data: &[u8]) -> Result<Vec<u8>> {
     let mut pos = 0;
     let mut len: u64 = 0;
     let mut shift = 0;
@@ -145,6 +151,88 @@ pub fn decompress(data: &[u8]) -> Result<Vec<u8>> {
         return Err(Error::corrupt("trailing bytes after compressed data"));
     }
     Ok(out)
+}
+
+/// Marker that opens a format 2 stream.
+const V2_MARKER: [u8; 3] = [0x80, 0x00, 0x02];
+pub const V2_WINDOW: usize = 65_536;
+pub const V2_MAX_MATCH: usize = 258;
+
+/// Largest output `decompress` will produce, whatever the header claims.
+const MAX_OUTPUT: usize = 1 << 32;
+
+fn decompress_v2(data: &[u8]) -> Result<Vec<u8>> {
+    let mut pos = V2_MARKER.len();
+    let mut len: u64 = 0;
+    let mut shift = 0;
+    loop {
+        let b = *data
+            .get(pos)
+            .ok_or_else(|| Error::corrupt("truncated length"))?;
+        pos += 1;
+        if shift > 56 {
+            return Err(Error::corrupt("length too large"));
+        }
+        len |= ((b & 0x7f) as u64) << shift;
+        if b & 0x80 == 0 {
+            break;
+        }
+        shift += 7;
+    }
+    let len = usize::try_from(len).map_err(|_| Error::corrupt("length too large"))?;
+    if len > MAX_OUTPUT {
+        return Err(Error::corrupt("length implausibly large"));
+    }
+    let mut out: Vec<u8> = Vec::with_capacity(len.min(1 << 24));
+    while out.len() < len {
+        let ctrl = *data
+            .get(pos)
+            .ok_or_else(|| Error::corrupt("truncated data"))?;
+        pos += 1;
+        for bit in 0..8 {
+            if out.len() >= len {
+                break;
+            }
+            if ctrl & (1 << bit) != 0 {
+                out.push(
+                    *data
+                        .get(pos)
+                        .ok_or_else(|| Error::corrupt("truncated literal"))?,
+                );
+                pos += 1;
+            } else {
+                let m = data
+                    .get(pos..pos + 3)
+                    .ok_or_else(|| Error::corrupt("truncated match"))?;
+                pos += 3;
+                let dist = (((m[0] as usize) << 8) | m[1] as usize) + 1;
+                let l = m[2] as usize + MIN_MATCH;
+                if dist > out.len() {
+                    return Err(Error::corrupt("match reaches before start"));
+                }
+                if out.len() + l > len {
+                    return Err(Error::corrupt("match overruns length"));
+                }
+                let start = out.len() - dist;
+                for k in 0..l {
+                    out.push(out[start + k]);
+                }
+            }
+        }
+    }
+    if pos != data.len() {
+        return Err(Error::corrupt("trailing bytes after compressed data"));
+    }
+    Ok(out)
+}
+
+/// Decompress a format 1 or format 2 stream.
+pub fn decompress(data: &[u8]) -> Result<Vec<u8>> {
+    if data.starts_with(&V2_MARKER) {
+        decompress_v2(data)
+    } else {
+        decompress_v1(data)
+    }
 }
 
 #[cfg(test)]
