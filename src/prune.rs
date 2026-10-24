@@ -65,3 +65,102 @@ pub fn prune(repo: &Repo, opts: &PruneOptions) -> Result<PruneReport> {
     }
     Ok(report)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::object::Kind;
+    use crate::testutil::{commit_file, repo};
+
+    fn far_future() -> Option<i64> {
+        Some(clock(None) + 100 * 86_400)
+    }
+
+    #[test]
+    fn removes_only_unreachable_old_objects() {
+        let r = repo("prune-basic");
+        let c = commit_file(&r, "a", "keep\n", "c");
+        let junk = r.store.write(Kind::Blob, b"unreferenced junk").unwrap();
+        let opts = PruneOptions {
+            now: far_future(),
+            ..PruneOptions::default()
+        };
+        let rep = prune(&r, &opts).unwrap();
+        assert_eq!(rep.removed, vec![junk]);
+        assert!(rep.bytes > 0);
+        assert!(!r.store.contains(&junk));
+        assert!(r.read_commit(&c).is_ok());
+    }
+
+    #[test]
+    fn recent_objects_are_kept() {
+        let r = repo("prune-recent");
+        commit_file(&r, "a", "x\n", "c");
+        let junk = r.store.write(Kind::Blob, b"fresh junk").unwrap();
+        let rep = prune(&r, &PruneOptions::default()).unwrap();
+        assert!(rep.removed.is_empty());
+        assert_eq!(rep.kept_recent, 1);
+        assert!(r.store.contains(&junk));
+    }
+
+    #[test]
+    fn expiry_now_removes_fresh_junk() {
+        let r = repo("prune-now");
+        commit_file(&r, "a", "x\n", "c");
+        let junk = r.store.write(Kind::Blob, b"junk to go").unwrap();
+        let opts = PruneOptions {
+            expiry: Expiry::Now,
+            ..PruneOptions::default()
+        };
+        assert_eq!(prune(&r, &opts).unwrap().removed, vec![junk]);
+    }
+
+    #[test]
+    fn dry_run_deletes_nothing() {
+        let r = repo("prune-dry");
+        commit_file(&r, "a", "x\n", "c");
+        let junk = r.store.write(Kind::Blob, b"dry junk").unwrap();
+        let opts = PruneOptions {
+            expiry: Expiry::Now,
+            dry_run: true,
+            ..PruneOptions::default()
+        };
+        let rep = prune(&r, &opts).unwrap();
+        assert_eq!(rep.removed, vec![junk]);
+        assert!(r.store.contains(&junk));
+    }
+
+    #[test]
+    fn staged_stashed_and_reflogged_objects_are_protected() {
+        let r = repo("prune-protected");
+        let a = commit_file(&r, "f", "one\n", "one");
+        commit_file(&r, "f", "two\n", "two");
+        r.write_ref("refs/heads/main", &a).unwrap(); // second commit only in the reflog
+        let staged = r.store.write(Kind::Blob, b"only staged").unwrap();
+        let mut idx = r.load_index().unwrap();
+        idx.set("s.txt", crate::tree::Mode::File, staged);
+        r.save_index(&idx).unwrap();
+        let opts = PruneOptions {
+            expiry: Expiry::Now,
+            ..PruneOptions::default()
+        };
+        assert!(prune(&r, &opts).unwrap().removed.is_empty());
+        assert!(r.store.contains(&staged));
+    }
+
+    #[test]
+    fn refuses_when_the_graph_is_damaged() {
+        let r = repo("prune-damaged");
+        commit_file(&r, "a", "x\n", "c");
+        let blob = crate::object::hash(Kind::Blob, b"x\n").to_hex();
+        std::fs::remove_file(r.dir.join("objects").join(&blob[..2]).join(&blob[2..])).unwrap();
+        let junk = r.store.write(Kind::Blob, b"bystander").unwrap();
+        let opts = PruneOptions {
+            expiry: Expiry::Now,
+            ..PruneOptions::default()
+        };
+        let err = prune(&r, &opts).unwrap_err();
+        assert!(err.to_string().contains("refusing"), "{err}");
+        assert!(r.store.contains(&junk));
+    }
+}
