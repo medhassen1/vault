@@ -97,6 +97,128 @@ pub fn apply(base: &[u8], delta: &[u8]) -> Result<Vec<u8>> {
     Ok(out)
 }
 
+fn emit_insert(out: &mut Vec<u8>, mut data: &[u8]) {
+    while !data.is_empty() {
+        let n = data.len().min(MAX_INSERT);
+        out.push(n as u8);
+        out.extend_from_slice(&data[..n]);
+        data = &data[n..];
+    }
+}
+
+fn emit_copy(out: &mut Vec<u8>, off: usize, len: usize) {
+    out.push(COPY);
+    put_varint(out, off as u64);
+    put_varint(out, len as u64);
+}
+
+/// Bytes in the window that the match finder hashes.
+const BLOCK: usize = 16;
+/// Candidate base offsets remembered per hash bucket.
+const BUCKET: usize = 4;
+/// Bases larger than this are not delta-compressed (index memory).
+pub const MAX_BASE: usize = 64 << 20;
+const MULT: u64 = 0x100_0000_01b3;
+
+fn block_hash(window: &[u8]) -> u64 {
+    window.iter().fold(0u64, |h, &b| {
+        h.wrapping_mul(MULT).wrapping_add(b as u64 + 1)
+    })
+}
+
+/// `MULT^(BLOCK-1)`, the weight of the byte that leaves a rolling window.
+fn out_weight() -> u64 {
+    (0..BLOCK - 1).fold(1u64, |w, _| w.wrapping_mul(MULT))
+}
+
+/// Hash table from block hash to aligned base offsets holding that block.
+struct BlockIndex {
+    table: std::collections::HashMap<u64, Vec<u32>>,
+}
+
+impl BlockIndex {
+    fn new(base: &[u8]) -> BlockIndex {
+        let mut table: std::collections::HashMap<u64, Vec<u32>> = std::collections::HashMap::new();
+        let mut off = 0;
+        while off + BLOCK <= base.len() {
+            let bucket = table
+                .entry(block_hash(&base[off..off + BLOCK]))
+                .or_default();
+            if bucket.len() < BUCKET {
+                bucket.push(off as u32);
+            }
+            off += BLOCK;
+        }
+        BlockIndex { table }
+    }
+
+    fn candidates(&self, hash: u64) -> &[u32] {
+        self.table.get(&hash).map(Vec::as_slice).unwrap_or(&[])
+    }
+}
+
+/// Describe `target` in terms of `base`. The result always applies back to
+/// exactly `target`; it is only worthwhile when it is much shorter.
+pub fn create(base: &[u8], target: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(target.len() / 8 + 16);
+    put_varint(&mut out, base.len() as u64);
+    put_varint(&mut out, target.len() as u64);
+    if base.len() < BLOCK || target.len() < BLOCK || base.len() > MAX_BASE {
+        emit_insert(&mut out, target);
+        return out;
+    }
+    let index = BlockIndex::new(base);
+    let weight = out_weight();
+    let mut pos = 0usize; // next target byte to examine
+    let mut literal_from = 0usize; // start of pending literal bytes
+    let mut hash = block_hash(&target[..BLOCK]);
+    while pos + BLOCK <= target.len() {
+        let mut best: Option<(usize, usize)> = None; // (base offset, length)
+        for &cand in index.candidates(hash) {
+            let off = cand as usize;
+            if base[off..off + BLOCK] != target[pos..pos + BLOCK] {
+                continue;
+            }
+            let mut len = BLOCK;
+            while off + len < base.len()
+                && pos + len < target.len()
+                && base[off + len] == target[pos + len]
+            {
+                len += 1;
+            }
+            if best.is_none_or(|(_, l)| len > l) {
+                best = Some((off, len));
+            }
+        }
+        if let Some((mut off, mut len)) = best {
+            while pos > literal_from && off > 0 && base[off - 1] == target[pos - 1] {
+                pos -= 1;
+                off -= 1;
+                len += 1;
+            }
+            emit_insert(&mut out, &target[literal_from..pos]);
+            emit_copy(&mut out, off, len);
+            pos += len;
+            literal_from = pos;
+            if pos + BLOCK <= target.len() {
+                hash = block_hash(&target[pos..pos + BLOCK]);
+            }
+        } else {
+            if pos + BLOCK < target.len() {
+                let leaving = target[pos] as u64 + 1;
+                let entering = target[pos + BLOCK] as u64 + 1;
+                hash = hash
+                    .wrapping_sub(leaving.wrapping_mul(weight))
+                    .wrapping_mul(MULT)
+                    .wrapping_add(entering);
+            }
+            pos += 1;
+        }
+    }
+    emit_insert(&mut out, &target[literal_from..]);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
