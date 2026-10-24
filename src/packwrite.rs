@@ -312,4 +312,140 @@ mod tests {
             .unwrap();
         assert_eq!(x.name, y.name);
     }
+
+    /// `n` successive versions of one text file, each a small edit of the last.
+    fn versions(n: usize) -> Vec<Vec<u8>> {
+        let mut text: Vec<u8> = (0..400)
+            .flat_map(|i| {
+                format!("line {i}: the quick brown fox jumps over the lazy dog\n").into_bytes()
+            })
+            .collect();
+        let mut out = Vec::new();
+        for v in 0..n {
+            let at = (v * 977) % (text.len() - 40);
+            text.splice(at..at + 6, format!("edit{v:02}").bytes());
+            out.push(text.clone());
+        }
+        out
+    }
+
+    #[test]
+    fn similar_versions_are_stored_as_deltas_and_read_back() {
+        let dir = temp_dir("pw-deltas");
+        let vs = versions(12);
+        let objs: Vec<Packable> = vs
+            .iter()
+            .map(|b| packable(Kind::Blob, b, "notes.txt"))
+            .collect();
+        let info = write_pack(&dir, objs.clone(), &WriteOptions::default())
+            .unwrap()
+            .unwrap();
+        assert!(info.deltas >= 10, "only {} deltas", info.deltas);
+        let total: usize = vs.iter().map(Vec::len).sum();
+        assert!(
+            (info.bytes as usize) * 8 < total,
+            "pack {} bytes vs {total} raw",
+            info.bytes
+        );
+        let pack = Pack::open(&info.idx_path).unwrap();
+        for o in &objs {
+            assert_eq!(pack.read(&o.id).unwrap().unwrap().1, o.body);
+        }
+    }
+
+    #[test]
+    fn disabling_deltas_stores_everything_in_full() {
+        let dir = temp_dir("pw-nodelta");
+        let objs: Vec<Packable> = versions(6)
+            .iter()
+            .map(|b| packable(Kind::Blob, b, "n"))
+            .collect();
+        let opts = WriteOptions {
+            deltas: false,
+            ..WriteOptions::default()
+        };
+        let info = write_pack(&dir, objs, &opts).unwrap().unwrap();
+        assert_eq!(info.deltas, 0);
+    }
+
+    #[test]
+    fn chain_depth_never_exceeds_the_limit() {
+        let dir = temp_dir("pw-depth");
+        let objs: Vec<Packable> = versions(30)
+            .iter()
+            .map(|b| packable(Kind::Blob, b, "n"))
+            .collect();
+        let opts = WriteOptions {
+            max_depth: 3,
+            window: 30,
+            ..WriteOptions::default()
+        };
+        let info = write_pack(&dir, objs.clone(), &opts).unwrap().unwrap();
+        let pack = Pack::open(&info.idx_path).unwrap();
+        let mut deepest = 0;
+        for o in &objs {
+            let d = pack.depth(&o.id).unwrap().unwrap();
+            assert!(d <= 3, "depth {d}");
+            deepest = deepest.max(d);
+            assert_eq!(pack.read(&o.id).unwrap().unwrap().1, o.body);
+        }
+        assert!(deepest >= 1);
+        assert!(pack.depth(&Id([1; 32])).unwrap().is_none());
+    }
+
+    #[test]
+    fn deltas_only_pair_objects_of_the_same_kind() {
+        let dir = temp_dir("pw-kinds");
+        let body = versions(1).remove(0);
+        let objs = vec![
+            packable(Kind::Blob, &body, "f"),
+            packable(Kind::Tree, &body, "f"),
+            packable(Kind::Commit, &body, "f"),
+        ];
+        let info = write_pack(&dir, objs, &WriteOptions::default())
+            .unwrap()
+            .unwrap();
+        assert_eq!(info.deltas, 0);
+    }
+
+    #[test]
+    fn tiny_objects_are_never_deltified() {
+        let dir = temp_dir("pw-tiny");
+        let objs: Vec<Packable> = (0..20)
+            .map(|i| {
+                packable(
+                    Kind::Blob,
+                    format!("small object number {i}").as_bytes(),
+                    "s",
+                )
+            })
+            .collect();
+        let info = write_pack(&dir, objs, &WriteOptions::default())
+            .unwrap()
+            .unwrap();
+        assert_eq!(info.deltas, 0);
+    }
+
+    #[test]
+    fn unrelated_large_objects_stay_full() {
+        let dir = temp_dir("pw-unrelated");
+        let mut x = 88172645463325252u64;
+        let mut noise = |n: usize| -> Vec<u8> {
+            (0..n)
+                .map(|_| {
+                    x ^= x << 13;
+                    x ^= x >> 7;
+                    x ^= x << 17;
+                    (x >> 20) as u8
+                })
+                .collect()
+        };
+        let objs: Vec<Packable> = (0..6)
+            .map(|_| packable(Kind::Blob, &noise(4000), "r"))
+            .collect();
+        let info = write_pack(&dir, objs, &WriteOptions::default())
+            .unwrap()
+            .unwrap();
+        assert_eq!(info.deltas, 0);
+    }
 }
