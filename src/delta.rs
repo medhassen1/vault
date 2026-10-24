@@ -96,3 +96,84 @@ pub fn apply(base: &[u8], delta: &[u8]) -> Result<Vec<u8>> {
     }
     Ok(out)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn delta(base_len: u64, target_len: u64, ops: &[u8]) -> Vec<u8> {
+        let mut d = Vec::new();
+        put_varint(&mut d, base_len);
+        put_varint(&mut d, target_len);
+        d.extend_from_slice(ops);
+        d
+    }
+
+    #[test]
+    fn applies_copy_and_insert() {
+        let base = b"hello world";
+        // copy "hello" (0,5), insert ", ", copy "world" (6,5)
+        let ops = [COPY, 0, 5, 2, b',', b' ', COPY, 6, 5];
+        let d = delta(11, 12, &ops);
+        assert_eq!(apply(base, &d).unwrap(), b"hello, world");
+    }
+
+    #[test]
+    fn empty_delta_makes_empty_target() {
+        assert_eq!(apply(b"abc", &delta(3, 0, &[])).unwrap(), b"");
+    }
+
+    #[test]
+    fn rejects_wrong_base_length() {
+        let err = apply(b"abc", &delta(4, 0, &[])).unwrap_err();
+        assert!(err.to_string().contains("4-byte base"));
+    }
+
+    #[test]
+    fn rejects_out_of_range_copy() {
+        assert!(apply(b"abc", &delta(3, 5, &[COPY, 1, 5])).is_err());
+        assert!(apply(b"abc", &delta(3, 2, &[COPY, 2, 2])).is_err());
+        // offset + len overflow
+        let mut ops = vec![COPY];
+        put_varint(&mut ops, u64::MAX - 1);
+        put_varint(&mut ops, 5);
+        assert!(apply(b"abc", &delta(3, 5, &ops)).is_err());
+    }
+
+    #[test]
+    fn rejects_overlong_output_and_short_output() {
+        assert!(apply(b"abc", &delta(3, 2, &[COPY, 0, 3])).is_err());
+        assert!(apply(b"abc", &delta(3, 5, &[COPY, 0, 3])).is_err());
+        assert!(apply(b"abc", &delta(3, 1, &[2, b'x', b'y'])).is_err());
+    }
+
+    #[test]
+    fn rejects_reserved_and_oversized_instructions() {
+        assert!(apply(b"", &delta(0, 1, &[0])).is_err());
+        assert!(apply(b"", &delta(0, 200, &[200])).is_err());
+        assert!(apply(b"", &delta(0, 3, &[3, b'a'])).is_err());
+    }
+
+    #[test]
+    fn rejects_hostile_lengths() {
+        let mut d = Vec::new();
+        put_varint(&mut d, 0);
+        put_varint(&mut d, MAX_TARGET + 1);
+        assert!(apply(b"", &d).is_err());
+        assert!(apply(b"", &[0x80]).is_err());
+        assert!(apply(b"", &[]).is_err());
+    }
+
+    #[test]
+    fn varints_round_trip() {
+        for v in [0u64, 1, 127, 128, 300, 1 << 20, u32::MAX as u64, 1 << 40] {
+            let mut buf = Vec::new();
+            put_varint(&mut buf, v);
+            let mut pos = 0;
+            assert_eq!(read_varint(&buf, &mut pos).unwrap(), v);
+            assert_eq!(pos, buf.len());
+        }
+        let mut pos = 0;
+        assert!(read_varint(&[0xff; 12], &mut pos).is_err());
+    }
+}
