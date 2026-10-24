@@ -13,6 +13,13 @@ use crate::object::{self, Kind};
 use crate::packread::Pack;
 use crate::sha256;
 
+pub(crate) fn unix_secs(t: SystemTime) -> i64 {
+    match t.duration_since(SystemTime::UNIX_EPOCH) {
+        Ok(d) => d.as_secs() as i64,
+        Err(_) => 0,
+    }
+}
+
 /// Subdirectory of the object store that holds packs.
 pub const PACK_DIR: &str = "pack";
 
@@ -172,6 +179,36 @@ impl Store {
             )));
         }
         Ok(body)
+    }
+
+    /// Delete a loose object file (and its fan-out directory if that empties
+    /// it). Returns whether a file was removed.
+    pub fn remove_loose(&self, id: &Id) -> Result<bool> {
+        let path = self.path_for(id);
+        match fs::remove_file(&path) {
+            Ok(()) => {
+                if let Some(dir) = path.parent() {
+                    let _ = fs::remove_dir(dir); // fails harmlessly if not empty
+                }
+                Ok(true)
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    /// Modification time of a loose object, in Unix seconds.
+    pub fn loose_mtime(&self, id: &Id) -> Result<i64> {
+        let meta = fs::metadata(self.path_for(id)).map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => Error::not_found(format!("object {}", id.short(12))),
+            _ => Error::from(e),
+        })?;
+        Ok(unix_secs(meta.modified()?))
+    }
+
+    /// On-disk size of a loose object file in bytes.
+    pub fn loose_size(&self, id: &Id) -> Result<u64> {
+        Ok(fs::metadata(self.path_for(id))?.len())
     }
 
     /// Ids of loose objects, sorted.
