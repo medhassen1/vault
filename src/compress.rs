@@ -235,6 +235,129 @@ pub fn decompress(data: &[u8]) -> Result<Vec<u8>> {
     }
 }
 
+const V2_HASH_BITS: usize = 16;
+/// Candidates examined per position; trades speed for ratio.
+const V2_CHAIN: usize = 48;
+const NIL: u32 = u32::MAX;
+
+fn hash3_v2(d: &[u8]) -> usize {
+    let v = (d[0] as u32) << 16 | (d[1] as u32) << 8 | d[2] as u32;
+    (v.wrapping_mul(2654435761) >> (32 - V2_HASH_BITS as u32)) as usize
+}
+
+/// Hash-chain match finder over the whole input.
+struct Matcher<'a> {
+    data: &'a [u8],
+    head: Vec<u32>,
+    prev: Vec<u32>,
+}
+
+impl<'a> Matcher<'a> {
+    fn new(data: &'a [u8]) -> Matcher<'a> {
+        Matcher {
+            data,
+            head: vec![NIL; 1 << V2_HASH_BITS],
+            prev: vec![NIL; data.len()],
+        }
+    }
+
+    /// Record position `i` so later positions can match against it.
+    fn insert(&mut self, i: usize) {
+        if i + MIN_MATCH <= self.data.len() {
+            let h = hash3_v2(&self.data[i..]);
+            self.prev[i] = self.head[h];
+            self.head[h] = i as u32;
+        }
+    }
+
+    /// Longest earlier match for position `i` as `(length, distance)`.
+    fn find(&self, i: usize) -> (usize, usize) {
+        let n = self.data.len();
+        if i + MIN_MATCH > n {
+            return (0, 0);
+        }
+        let max = V2_MAX_MATCH.min(n - i);
+        let mut best = (0usize, 0usize);
+        let mut cand = self.head[hash3_v2(&self.data[i..])];
+        let mut steps = 0;
+        while cand != NIL && steps < V2_CHAIN {
+            let c = cand as usize;
+            if i - c > V2_WINDOW {
+                break;
+            }
+            if c < i && self.data[c + best.0.min(max - 1)] == self.data[i + best.0.min(max - 1)] {
+                let mut l = 0;
+                while l < max && self.data[c + l] == self.data[i + l] {
+                    l += 1;
+                }
+                if l > best.0 {
+                    best = (l, i - c);
+                    if l == max {
+                        break;
+                    }
+                }
+            }
+            cand = self.prev[c];
+            steps += 1;
+        }
+        if best.0 >= MIN_MATCH {
+            best
+        } else {
+            (0, 0)
+        }
+    }
+}
+
+/// Compress into format 2 using hash chains and one step of lazy matching.
+pub fn compress_v2(data: &[u8]) -> Vec<u8> {
+    let n = data.len();
+    let mut out = Vec::with_capacity(n / 2 + 16);
+    out.extend_from_slice(&V2_MARKER);
+    put_varint(&mut out, n as u64);
+    let mut m = Matcher::new(data);
+    let mut i = 0;
+    while i < n {
+        let ctrl_at = out.len();
+        out.push(0);
+        let mut ctrl = 0u8;
+        for bit in 0..8 {
+            if i >= n {
+                break;
+            }
+            let (mut len, mut dist) = m.find(i);
+            if (MIN_MATCH..V2_MAX_MATCH).contains(&len) && i + 1 < n {
+                // Lazy matching: prefer a clearly longer match starting one byte later.
+                m.insert(i);
+                let (next_len, _) = m.find(i + 1);
+                if next_len > len + 1 {
+                    len = 0;
+                }
+            } else {
+                m.insert(i);
+            }
+            if len < MIN_MATCH {
+                ctrl |= 1 << bit;
+                out.push(data[i]);
+                i += 1;
+                continue;
+            }
+            if dist == 0 {
+                dist = 1;
+            }
+            let d = dist - 1;
+            out.push((d >> 8) as u8);
+            out.push((d & 0xff) as u8);
+            out.push((len - MIN_MATCH) as u8);
+            for k in 1..len {
+                m.insert(i + k);
+            }
+            i += len;
+        }
+        out[ctrl_at] = ctrl;
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
