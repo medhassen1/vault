@@ -31,7 +31,8 @@ fn hash3(d: &[u8]) -> usize {
     (v.wrapping_mul(2654435761) >> (32 - HASH_BITS as u32)) as usize
 }
 
-pub fn compress(data: &[u8]) -> Vec<u8> {
+/// Compress into the original format 1 (kept for compatibility tests).
+pub fn compress_v1(data: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(data.len() / 2 + 16);
     put_varint(&mut out, data.len() as u64);
     let mut table = vec![usize::MAX; 1 << HASH_BITS];
@@ -224,6 +225,11 @@ fn decompress_v2(data: &[u8]) -> Result<Vec<u8>> {
         return Err(Error::corrupt("trailing bytes after compressed data"));
     }
     Ok(out)
+}
+
+/// Compress with the current format (2).
+pub fn compress(data: &[u8]) -> Vec<u8> {
+    compress_v2(data)
 }
 
 /// Decompress a format 1 or format 2 stream.
