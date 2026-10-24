@@ -134,3 +134,58 @@ pub fn parse_entry_header(data: &[u8]) -> Result<EntryHeader> {
         header_len: pos,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn entry_types_round_trip_their_codes() {
+        for ty in [
+            EntryType::Blob,
+            EntryType::Tree,
+            EntryType::Commit,
+            EntryType::Delta,
+        ] {
+            assert_eq!(EntryType::from_code(ty.code()).unwrap(), ty);
+        }
+        assert!(EntryType::from_code(0).is_err());
+        assert!(EntryType::from_code(5).is_err());
+        assert_eq!(EntryType::of_kind(Kind::Tree).kind(), Some(Kind::Tree));
+        assert_eq!(EntryType::Delta.kind(), None);
+    }
+
+    #[test]
+    fn full_entry_header_round_trips() {
+        let bytes = encode_entry(EntryType::Blob, 300, None, b"abcdef");
+        let h = parse_entry_header(&bytes).unwrap();
+        assert_eq!(h.ty, EntryType::Blob);
+        assert_eq!(h.raw_len, 300);
+        assert_eq!(h.base, None);
+        assert_eq!(h.comp_len, 6);
+        assert_eq!(h.entry_len() as usize, bytes.len());
+        assert_eq!(&bytes[h.header_len..], b"abcdef");
+    }
+
+    #[test]
+    fn delta_entry_carries_its_base() {
+        let base = Id([7; 32]);
+        let bytes = encode_entry(EntryType::Delta, 40, Some(&base), &[1, 2, 3]);
+        let h = parse_entry_header(&bytes).unwrap();
+        assert_eq!(h.ty, EntryType::Delta);
+        assert_eq!(h.base, Some(base));
+        assert_eq!(h.header_len, 1 + 1 + 32 + 1);
+        assert!(h.header_len <= MAX_HEADER_LEN);
+    }
+
+    #[test]
+    fn truncated_headers_are_rejected() {
+        let base = Id([7; 32]);
+        let bytes = encode_entry(EntryType::Delta, 40, Some(&base), &[1, 2, 3]);
+        let h = parse_entry_header(&bytes).unwrap();
+        for cut in 0..h.header_len {
+            assert!(parse_entry_header(&bytes[..cut]).is_err(), "cut {cut}");
+        }
+        assert!(parse_entry_header(&[]).is_err());
+    }
+}
