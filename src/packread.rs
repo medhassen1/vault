@@ -154,6 +154,29 @@ impl Pack {
         Ok((h, raw))
     }
 
+    /// Number of deltas between `id` and a full object (0 for a full object).
+    pub fn depth(&self, id: &Id) -> Result<Option<usize>> {
+        let Some(mut at) = self.index.find(id) else {
+            return Ok(None);
+        };
+        let mut depth = 0;
+        loop {
+            let h = self.header_at(self.index.slot(at).offset)?;
+            match h.base {
+                None => return Ok(Some(depth)),
+                Some(base) => {
+                    depth += 1;
+                    if depth > MAX_READ_DEPTH {
+                        return Err(Error::corrupt("delta chain is too deep"));
+                    }
+                    at = self.index.find(&base).ok_or_else(|| {
+                        Error::corrupt(format!("delta base {} is missing", base.short(12)))
+                    })?;
+                }
+            }
+        }
+    }
+
     /// Reconstruct the object `id`, following any delta chain. Returns
     /// `Ok(None)` if the pack does not hold it.
     pub fn read(&self, id: &Id) -> Result<Option<(Kind, Vec<u8>)>> {
