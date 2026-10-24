@@ -179,3 +179,93 @@ fn encode_delta(base: &Id, delta: &[u8]) -> Vec<u8> {
     let comp = compress::compress(delta);
     pack::encode_entry(EntryType::Delta, delta.len() as u64, Some(base), &comp)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::object;
+    use crate::packread::Pack;
+    use crate::store::temp_dir;
+
+    pub(crate) fn packable(kind: Kind, body: &[u8], hint: &str) -> Packable {
+        Packable {
+            id: object::hash(kind, body),
+            kind,
+            body: body.to_vec(),
+            hint: hint.to_string(),
+        }
+    }
+
+    #[test]
+    fn nothing_to_pack_writes_nothing() {
+        let dir = temp_dir("pw-empty");
+        assert!(write_pack(&dir, vec![], &WriteOptions::default())
+            .unwrap()
+            .is_none());
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn written_pack_reads_back_every_object() {
+        let dir = temp_dir("pw-roundtrip");
+        let objs = vec![
+            packable(Kind::Blob, b"first blob", "a.txt"),
+            packable(Kind::Blob, b"", "empty"),
+            packable(Kind::Tree, b"tree-ish bytes", ""),
+            packable(Kind::Commit, b"commit-ish bytes", ""),
+            packable(Kind::Blob, &vec![9u8; 10_000], "big.bin"),
+        ];
+        let opts = WriteOptions {
+            deltas: false,
+            ..WriteOptions::default()
+        };
+        let info = write_pack(&dir, objs.clone(), &opts).unwrap().unwrap();
+        assert_eq!(info.objects, 5);
+        assert_eq!(info.deltas, 0);
+        assert!(info.pack_path.is_file() && info.idx_path.is_file());
+        assert_eq!(info.bytes, fs::metadata(&info.pack_path).unwrap().len());
+        let pack = Pack::open(&info.idx_path).unwrap();
+        assert_eq!(pack.name(), info.name);
+        for o in &objs {
+            let (kind, body) = pack.read(&o.id).unwrap().expect("object present");
+            assert_eq!((kind, &body), (o.kind, &o.body));
+        }
+        assert!(pack.read(&Id([5; 32])).unwrap().is_none());
+    }
+
+    #[test]
+    fn leaves_no_temporary_files_behind() {
+        let dir = temp_dir("pw-tmp");
+        write_pack(
+            &dir,
+            vec![packable(Kind::Blob, b"x", "")],
+            &WriteOptions::default(),
+        )
+        .unwrap();
+        let names: Vec<String> = fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names.len(), 2, "{names:?}");
+        assert!(names.iter().all(|n| n.starts_with("pack-")));
+    }
+
+    #[test]
+    fn same_content_gives_the_same_pack_name() {
+        let a = temp_dir("pw-name-a");
+        let b = temp_dir("pw-name-b");
+        let objs = vec![
+            packable(Kind::Blob, b"one", "1"),
+            packable(Kind::Blob, b"two", "2"),
+        ];
+        let x = write_pack(&a, objs.clone(), &WriteOptions::default())
+            .unwrap()
+            .unwrap();
+        let mut rev = objs;
+        rev.reverse();
+        let y = write_pack(&b, rev, &WriteOptions::default())
+            .unwrap()
+            .unwrap();
+        assert_eq!(x.name, y.name);
+    }
+}
