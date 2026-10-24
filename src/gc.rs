@@ -209,3 +209,240 @@ pub fn gc(repo: &Repo, opts: &GcOptions) -> Result<GcReport> {
     report.bytes_after = store_bytes(repo)?;
     Ok(report)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::object::Kind;
+    use crate::repack::{repack, RepackOptions};
+    use crate::testutil::{commit_file, repo};
+
+    fn far_future() -> Option<i64> {
+        Some(clock(None) + 400 * 86_400)
+    }
+
+    fn doc(v: usize) -> String {
+        let body: String = (0..250)
+            .map(|i| format!("row {i}: shared document body\n"))
+            .collect();
+        body.replacen("row 9:", &format!("ROW {v}:"), 1)
+    }
+
+    fn history(name: &str, n: usize) -> Repo {
+        let r = repo(name);
+        for v in 0..n {
+            commit_file(&r, "doc.txt", &doc(v), &format!("v{v}"));
+            commit_file(
+                &r,
+                &format!("f{v}.txt"),
+                &format!("file {v}\n"),
+                &format!("f{v}"),
+            );
+        }
+        r
+    }
+
+    fn reachable_ids(r: &Repo) -> HashSet<Id> {
+        reach::walk_checked(r).unwrap().reachable
+    }
+
+    fn assert_all_readable(r: &Repo, ids: &HashSet<Id>) {
+        for id in ids {
+            assert!(r.store.read(id).is_ok(), "{id:?} unreadable");
+        }
+    }
+
+    #[test]
+    fn gc_packs_everything_reachable_and_shrinks_the_store() {
+        let r = history("gc-basic", 8);
+        let want = reachable_ids(&r);
+        let rep = gc(&r, &GcOptions::default()).unwrap();
+        assert_eq!(rep.packed, want.len());
+        assert!(rep.deltas > 0);
+        assert_eq!(rep.loose_removed, want.len());
+        assert!(rep.bytes_after < rep.bytes_before, "{rep:?}");
+        assert!(r.store.loose_ids().unwrap().is_empty());
+        assert_eq!(r.store.packs().len(), 1);
+        assert_all_readable(&r, &want);
+        assert_eq!(reachable_ids(&r), want);
+    }
+
+    #[test]
+    fn gc_is_idempotent() {
+        let r = history("gc-twice", 4);
+        let first = gc(&r, &GcOptions::default()).unwrap();
+        let second = gc(&r, &GcOptions::default()).unwrap();
+        assert_eq!(first.pack, second.pack);
+        assert_eq!(second.packs_removed, 0);
+        assert_eq!(second.loose_removed, 0);
+        assert_eq!(r.store.packs().len(), 1);
+    }
+
+    #[test]
+    fn gc_merges_many_packs_into_one() {
+        let r = repo("gc-merge");
+        let opts = RepackOptions {
+            delete: true,
+            ..RepackOptions::default()
+        };
+        for v in 0..4 {
+            commit_file(&r, "doc.txt", &doc(v), "v");
+            repack(&r, &opts).unwrap();
+        }
+        assert_eq!(r.store.packs().len(), 4);
+        let want = reachable_ids(&r);
+        gc(&r, &GcOptions::default()).unwrap();
+        assert_eq!(r.store.packs().len(), 1);
+        assert_all_readable(&r, &want);
+    }
+
+    #[test]
+    fn recent_unreachable_objects_survive_and_old_ones_go() {
+        let r = history("gc-prune", 2);
+        let junk = r.store.write(Kind::Blob, b"unreferenced").unwrap();
+        // Default expiry (two weeks): kept.
+        let rep = gc(&r, &GcOptions::default()).unwrap();
+        assert_eq!(rep.kept_recent, 1);
+        assert!(r.store.contains(&junk));
+        // Far in the future: pruned.
+        let opts = GcOptions {
+            now: far_future(),
+            ..GcOptions::default()
+        };
+        let rep = gc(&r, &opts).unwrap();
+        assert_eq!(rep.pruned, 1);
+        assert!(!r.store.contains(&junk));
+    }
+
+    #[test]
+    fn unreachable_objects_inside_an_old_pack_are_preserved_when_recent() {
+        let r = history("gc-explode", 3);
+        // Put everything (including soon-to-be-orphaned history) in a pack.
+        let first = r.resolve("HEAD~2").unwrap();
+        repack(
+            &r,
+            &RepackOptions {
+                delete: true,
+                ..RepackOptions::default()
+            },
+        )
+        .unwrap();
+        let orphaned = r.resolve("HEAD").unwrap();
+        r.write_ref("refs/heads/main", &first).unwrap();
+        r.reflog_expire(Expiry::Now).unwrap();
+        let rep = gc(&r, &GcOptions::default()).unwrap();
+        assert!(rep.kept_recent > 0);
+        assert!(r.store.contains(&orphaned), "recent orphan was lost");
+        assert!(r.store.contains_loose(&orphaned));
+        // Once it is old enough it goes away for good.
+        let opts = GcOptions {
+            now: far_future(),
+            ..GcOptions::default()
+        };
+        gc(&r, &opts).unwrap();
+        assert!(!r.store.contains(&orphaned));
+        assert!(r.read_commit(&first).is_ok());
+    }
+
+    #[test]
+    fn the_reflog_keeps_old_commits_until_it_expires() {
+        let r = history("gc-reflog", 3);
+        let tip = r.resolve("HEAD").unwrap();
+        let back = r.resolve("HEAD~3").unwrap();
+        r.write_ref("refs/heads/main", &back).unwrap();
+        let opts = GcOptions {
+            prune: Expiry::Now,
+            reflog: Expiry::Never,
+            ..GcOptions::default()
+        };
+        gc(&r, &opts).unwrap();
+        assert!(r.store.contains(&tip), "reflog should protect the old tip");
+        let opts = GcOptions {
+            prune: Expiry::Now,
+            reflog: Expiry::Now,
+            ..GcOptions::default()
+        };
+        let rep = gc(&r, &opts).unwrap();
+        assert!(rep.reflog_removed > 0);
+        assert!(!r.store.contains(&tip));
+    }
+
+    #[test]
+    fn a_damaged_graph_stops_gc_before_it_changes_anything() {
+        let r = history("gc-damaged", 2);
+        let blob = crate::object::hash(Kind::Blob, b"file 0\n").to_hex();
+        std::fs::remove_file(r.dir.join("objects").join(&blob[..2]).join(&blob[2..])).unwrap();
+        let before = r.store.all_ids().unwrap();
+        let err = gc(&r, &GcOptions::default()).unwrap_err();
+        assert!(err.to_string().contains("refusing"), "{err}");
+        assert_eq!(r.store.all_ids().unwrap(), before);
+        assert!(r.store.packs().is_empty());
+    }
+
+    #[test]
+    fn stale_temporary_files_are_cleaned_up() {
+        let r = history("gc-tmp", 1);
+        gc(&r, &GcOptions::default()).unwrap();
+        let junk = r.store.pack_dir().join("tmp-123-abc.pack");
+        std::fs::write(&junk, b"partial").unwrap();
+        // Fresh: left alone.
+        gc(&r, &GcOptions::default()).unwrap();
+        assert!(junk.exists());
+        // Old: removed.
+        let opts = GcOptions {
+            now: far_future(),
+            ..GcOptions::default()
+        };
+        let rep = gc(&r, &opts).unwrap();
+        assert_eq!(rep.tmp_removed, 1);
+        assert!(!junk.exists());
+    }
+
+    #[test]
+    fn an_interrupted_gc_never_loses_an_object_and_a_rerun_finishes() {
+        let faults = [
+            Fault::AfterPackWritten,
+            Fault::AfterLooseDeleted(1),
+            Fault::AfterLooseDeleted(3),
+            Fault::AfterOldPacksRemoved,
+        ];
+        for (i, fault) in faults.into_iter().enumerate() {
+            let r = history(&format!("gc-crash-{i}"), 4);
+            // Start with a mix of an old pack and fresh loose objects.
+            repack(
+                &r,
+                &RepackOptions {
+                    delete: true,
+                    ..RepackOptions::default()
+                },
+            )
+            .unwrap();
+            commit_file(&r, "late.txt", "added after the first pack\n", "late");
+            let stray = r.store.write(Kind::Blob, b"stray recent object").unwrap();
+            let readable_before: HashSet<Id> = r.store.all_ids().unwrap().into_iter().collect();
+            let opts = GcOptions {
+                fault: Some(fault),
+                ..GcOptions::default()
+            };
+            assert!(gc(&r, &opts).is_err(), "{fault:?} should have tripped");
+            r.store.invalidate_packs();
+            assert_all_readable(&r, &readable_before);
+            assert!(
+                reach::walk_checked(&r).is_ok(),
+                "{fault:?} left a broken graph"
+            );
+            // Finishing the job afterwards works and loses nothing reachable.
+            let want = reachable_ids(&r);
+            gc(&r, &GcOptions::default()).unwrap();
+            assert_all_readable(&r, &want);
+            assert!(r.store.contains(&stray), "{fault:?}: recent stray lost");
+            assert_eq!(r.store.packs().len(), 1);
+            assert!(r
+                .store
+                .loose_ids()
+                .unwrap()
+                .iter()
+                .all(|i| !want.contains(i)));
+        }
+    }
+}
