@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use crate::compress;
 use crate::crc32::crc32;
+use crate::delta;
 use crate::error::Result;
 use crate::id::Id;
 use crate::object::Kind;
@@ -86,15 +87,58 @@ fn layout_order(objects: &[Packable]) -> Vec<usize> {
     order
 }
 
-fn plan(objects: &[Packable], _opts: &WriteOptions) -> Vec<Planned> {
-    layout_order(objects)
-        .into_iter()
-        .map(|object| Planned {
-            object,
-            base: None,
-            delta: Vec::new(),
-        })
-        .collect()
+/// Objects smaller than this are never worth a delta.
+const MIN_DELTA_SIZE: usize = 64;
+/// Beyond this size only a couple of neighbours are tried, to bound the work.
+const BIG_OBJECT: usize = 4 << 20;
+
+/// Decide, for each object in layout order, whether to store it in full or
+/// as a delta against one of the few objects just before it.
+fn plan(objects: &[Packable], opts: &WriteOptions) -> Vec<Planned> {
+    let order = layout_order(objects);
+    let mut depth = vec![0usize; objects.len()];
+    let mut planned = Vec::with_capacity(objects.len());
+    for (pos, &obj) in order.iter().enumerate() {
+        let target = &objects[obj];
+        let mut best: Option<(usize, Vec<u8>)> = None;
+        if opts.deltas && target.body.len() >= MIN_DELTA_SIZE {
+            let window = if target.body.len() > BIG_OBJECT {
+                opts.window.min(2)
+            } else {
+                opts.window
+            };
+            for &cand in order[pos.saturating_sub(window)..pos].iter().rev() {
+                let base = &objects[cand];
+                if base.kind != target.kind
+                    || depth[cand] >= opts.max_depth
+                    || base.body.len() < MIN_DELTA_SIZE
+                    || base.body.len() / 16 > target.body.len()
+                {
+                    continue;
+                }
+                let d = delta::create(&base.body, &target.body);
+                if best.as_ref().is_none_or(|(_, b)| d.len() < b.len()) {
+                    best = Some((cand, d));
+                }
+            }
+        }
+        match best {
+            Some((base, d)) if d.len() + 40 < target.body.len() * 3 / 4 => {
+                depth[obj] = depth[base] + 1;
+                planned.push(Planned {
+                    object: obj,
+                    base: Some(base),
+                    delta: d,
+                });
+            }
+            _ => planned.push(Planned {
+                object: obj,
+                base: None,
+                delta: Vec::new(),
+            }),
+        }
+    }
+    planned
 }
 
 fn sync_dir(dir: &Path) {
