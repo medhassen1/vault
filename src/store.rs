@@ -197,6 +197,21 @@ impl Store {
         }
     }
 
+    /// Delete a pack: its index first (so readers stop seeing it), then the
+    /// data file. A missing file is not an error.
+    pub fn remove_pack(&self, name: &str) -> Result<()> {
+        let dir = self.pack_dir();
+        for ext in ["idx", "pack"] {
+            match fs::remove_file(dir.join(format!("{name}.{ext}"))) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e.into()),
+            }
+        }
+        self.invalidate_packs();
+        Ok(())
+    }
+
     /// Modification time of a loose object, in Unix seconds.
     pub fn loose_mtime(&self, id: &Id) -> Result<i64> {
         let meta = fs::metadata(self.path_for(id)).map_err(|e| match e.kind() {
