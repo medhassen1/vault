@@ -197,3 +197,92 @@ fn collect(base: &Path, prefix: &str, out: &mut Vec<String>) -> Result<()> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::expiry::Expiry;
+    use crate::testutil;
+
+    #[test]
+    fn entries_round_trip_through_a_line() {
+        let e = Entry {
+            old: None,
+            new: Some(Id([0xab; 32])),
+            time: 1_700_000_000,
+            message: "commit: first change".into(),
+        };
+        let line = e.to_line();
+        assert!(line.starts_with(ZERO));
+        assert_eq!(Entry::parse(&line).unwrap(), e);
+        let both = Entry {
+            old: Some(Id([1; 32])),
+            ..e
+        };
+        assert_eq!(Entry::parse(&both.to_line()).unwrap(), both);
+    }
+
+    #[test]
+    fn newlines_in_messages_cannot_split_an_entry() {
+        let e = Entry {
+            old: None,
+            new: None,
+            time: 5,
+            message: "a\nb\rc".into(),
+        };
+        let back = Entry::parse(e.to_line().trim_end()).unwrap();
+        assert_eq!(back.message, "a b c");
+    }
+
+    #[test]
+    fn malformed_lines_are_rejected() {
+        for bad in [
+            "",
+            "abc",
+            "zz zz 1 m",
+            &format!("{ZERO} {ZERO} notanumber msg"),
+        ] {
+            assert!(Entry::parse(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn commits_and_checkouts_are_logged_for_head_and_the_branch() {
+        let r = testutil::repo("reflog-basic");
+        let a = testutil::commit_file(&r, "f.txt", "one\n", "first");
+        let b = testutil::commit_file(&r, "f.txt", "two\n", "second");
+        let head = r.reflog_read("HEAD").unwrap();
+        assert_eq!(head.len(), 2);
+        assert_eq!((head[0].old, head[0].new), (None, Some(a)));
+        assert_eq!((head[1].old, head[1].new), (Some(a), Some(b)));
+        let branch = r.reflog_read("refs/heads/main").unwrap();
+        assert_eq!(branch.len(), 2);
+        assert_eq!(r.reflog_names().unwrap(), vec!["HEAD", "refs/heads/main"]);
+        assert_eq!(r.resolve("HEAD@{0}").unwrap(), b);
+        assert_eq!(r.resolve("HEAD@{1}").unwrap(), a);
+        assert_eq!(r.resolve("main@{1}").unwrap(), a);
+        assert_eq!(r.resolve("@{0}").unwrap(), b);
+        assert!(r.resolve("HEAD@{2}").is_err());
+        assert!(r.resolve("HEAD@{x}").is_err());
+    }
+
+    #[test]
+    fn deleting_a_branch_deletes_its_log() {
+        let r = testutil::repo("reflog-delete");
+        let a = testutil::commit_file(&r, "f", "1\n", "c");
+        r.write_ref("refs/heads/topic", &a).unwrap();
+        assert_eq!(r.reflog_read("refs/heads/topic").unwrap().len(), 1);
+        r.delete_ref("refs/heads/topic").unwrap();
+        assert!(r.reflog_read("refs/heads/topic").unwrap().is_empty());
+    }
+
+    #[test]
+    fn expiry_removes_only_old_entries() {
+        let r = testutil::repo("reflog-expire");
+        testutil::commit_file(&r, "f", "1\n", "c1");
+        assert_eq!(r.reflog_expire(Expiry::Never).unwrap(), 0);
+        assert_eq!(r.reflog_expire(Expiry::Age(3600)).unwrap(), 0);
+        assert_eq!(r.reflog_expire(Expiry::Now).unwrap(), 2);
+        assert!(r.reflog_names().unwrap().is_empty());
+    }
+}
