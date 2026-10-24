@@ -46,6 +46,7 @@ pub mod rebase;
 pub mod reflog;
 pub mod refs;
 pub mod rename;
+pub mod repack;
 pub mod repo;
 pub mod resolve;
 pub mod sha256;
