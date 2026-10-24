@@ -435,4 +435,98 @@ mod tests {
             let _ = decompress(&m);
         }
     }
+
+    fn source_like(n: usize) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut i = 0;
+        while out.len() < n {
+            out.extend_from_slice(
+                format!(
+                    "fn handler_{i}(req: &Request) -> Response {{\n    let id = req.param(\"id\");\n    respond(id, {})\n}}\n\n",
+                    i * 37 % 1000
+                )
+                .as_bytes(),
+            );
+            i += 1;
+        }
+        out.truncate(n);
+        out
+    }
+
+    #[test]
+    fn format_two_is_marked_and_round_trips() {
+        let data = source_like(30_000);
+        let c = compress(&data);
+        assert_eq!(&c[..3], &[0x80, 0x00, 0x02]);
+        assert_eq!(decompress(&c).unwrap(), data);
+    }
+
+    #[test]
+    fn format_one_streams_still_decode() {
+        let data = source_like(10_000);
+        let old = compress_v1(&data);
+        assert_ne!(&old[..3], &[0x80, 0x00, 0x02]);
+        assert_eq!(decompress(&old).unwrap(), data);
+        assert_eq!(decompress(&compress_v1(b"")).unwrap(), b"");
+    }
+
+    #[test]
+    fn format_two_beats_format_one_on_long_range_repeats() {
+        // Repeats 20 KiB apart: only the 64 KiB window can see them.
+        let block = source_like(20_000);
+        let mut data = block.clone();
+        data.extend(source_like(20_000).iter().map(|b| b.wrapping_add(1)));
+        data.extend_from_slice(&block);
+        let v1 = compress_v1(&data).len();
+        let v2 = compress_v2(&data).len();
+        assert!(v2 * 10 < v1 * 7, "v2 {v2} should be well under v1 {v1}");
+        assert_eq!(decompress(&compress_v2(&data)).unwrap(), data);
+    }
+
+    #[test]
+    fn format_two_is_not_worse_on_ordinary_text() {
+        let data = source_like(50_000);
+        assert!(compress_v2(&data).len() <= compress_v1(&data).len());
+    }
+
+    #[test]
+    fn format_two_handles_runs_and_the_longest_match() {
+        for n in [0usize, 1, 2, 3, 4, 257, 258, 259, 260, 1000, 70_000] {
+            let data = vec![b'q'; n];
+            assert_eq!(decompress(&compress_v2(&data)).unwrap(), data, "{n}");
+        }
+    }
+
+    #[test]
+    fn format_two_survives_bit_flips_and_truncation() {
+        let c = compress_v2(&source_like(3000));
+        for cut in 0..c.len() {
+            let _ = decompress(&c[..cut]);
+        }
+        let mut state = 0x9e37_79b9_7f4a_7c15u64;
+        for _ in 0..3000 {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            let mut m = c.clone();
+            let at = (state % m.len() as u64) as usize;
+            m[at] ^= (state >> 32) as u8 | 1;
+            let _ = decompress(&m);
+        }
+    }
+
+    #[test]
+    fn format_two_rejects_bad_streams() {
+        // marker, length 5, one match item with no data before it
+        assert!(decompress(&[0x80, 0x00, 0x02, 5, 0x00, 0, 0, 0]).is_err());
+        // length claims more than the stream provides
+        assert!(decompress(&[0x80, 0x00, 0x02, 9, 0xff, b'a']).is_err());
+        // marker alone
+        assert!(decompress(&[0x80, 0x00, 0x02]).is_err());
+        // match longer than the declared length
+        let ok = compress_v2(b"abcabcabcabc");
+        let mut bad = ok.clone();
+        bad[3] = 4;
+        assert!(decompress(&bad).is_err());
+    }
 }
