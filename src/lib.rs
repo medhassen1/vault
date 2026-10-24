@@ -34,6 +34,7 @@ pub mod merge3;
 pub mod mergebase;
 pub mod object;
 pub mod opstate;
+pub mod pack;
 pub mod packidx;
 pub mod pick;
 pub mod rebase;
