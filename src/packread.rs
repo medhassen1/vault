@@ -15,6 +15,14 @@ use crate::packidx::PackIndex;
 /// Longest delta chain a reader will follow before assuming corruption.
 pub const MAX_READ_DEPTH: usize = 200;
 
+/// Shape of a pack, from `Pack::stats`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PackStats {
+    pub full: usize,
+    pub deltas: usize,
+    pub max_depth: usize,
+}
+
 /// An open pack: its index in memory and its data file on disk.
 #[derive(Debug)]
 pub struct Pack {
@@ -159,6 +167,23 @@ impl Pack {
             )));
         }
         Ok((h, raw))
+    }
+
+    /// Counts of full and delta entries, and the longest delta chain, found
+    /// by reading entry headers only (nothing is inflated).
+    pub fn stats(&self) -> Result<PackStats> {
+        let mut stats = PackStats::default();
+        for slot in self.index.slots() {
+            match self.depth(&slot.id)? {
+                Some(0) => stats.full += 1,
+                Some(d) => {
+                    stats.deltas += 1;
+                    stats.max_depth = stats.max_depth.max(d);
+                }
+                None => {}
+            }
+        }
+        Ok(stats)
     }
 
     /// Check the whole pack against its index: the trailing checksum, each
