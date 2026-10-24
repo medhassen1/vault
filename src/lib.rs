@@ -16,6 +16,7 @@ pub mod cli;
 pub mod cli_ops;
 pub mod commit;
 pub mod compress;
+pub mod crc32;
 pub mod diff;
 pub mod diffview;
 pub mod error;
