@@ -98,8 +98,28 @@ pub fn fsck(repo: &Repo) -> Result<FsckReport> {
         }
     }
 
-    // The graph reachable from refs, state files, the index and reflogs.
-    let roots = reach::roots(repo)?;
+    // Reflogs must parse; a damaged one would otherwise hide every root.
+    for name in repo.reflog_names()? {
+        if let Err(e) = repo.reflog_read(&name) {
+            report.problems.push(format!("reflog {name}: {e}"));
+        }
+    }
+
+    // The graph reachable from refs, state files, the index and reflogs. If
+    // collecting roots fails, say so and fall back to the plain refs so the
+    // rest of the check still runs.
+    let roots = match reach::roots(repo) {
+        Ok(r) => r,
+        Err(e) => {
+            report
+                .problems
+                .push(format!("cannot collect all roots: {e}"));
+            let mut r: Vec<Id> = repo.branches()?.into_iter().map(|(_, id)| id).collect();
+            r.extend(repo.tags()?.into_iter().map(|(_, id)| id));
+            r.extend(repo.head_commit()?);
+            r
+        }
+    };
     let walk = reach::walk(store, &roots);
     for (from, id) in &walk.missing {
         if let Some(f) = from {
