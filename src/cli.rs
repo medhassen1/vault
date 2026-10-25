@@ -6,6 +6,7 @@ use std::path::Path;
 use crate::args::{self, Parsed};
 use crate::branches;
 use crate::cli_ops;
+use crate::cli_store;
 use crate::diffview::{self, Snapshot};
 use crate::error::Error;
 use crate::fileops;
@@ -62,6 +63,15 @@ Everyday commands:
   (both accept --continue / --abort after a conflict)
   tag [name [rev]]                list or create tags (-d name deletes)
   config [key [value]]            read or write configuration (--list)
+  reflog [ref] [-n N]             show where HEAD or a branch used to point
+  reflog expire [--expire AGE]    drop old reflog entries (default 90.days)
+
+Storage:
+  repack [-a] [-d]                pack loose objects (-a: everything; -d: delete the redundant)
+  gc [--prune=AGE]                repack reachable objects, delete old unreachable ones
+  prune [--expire AGE] [-n]       delete old unreachable loose objects
+  fsck [--dangling]               verify every object, pack and ref
+  count-objects [-v]              size and layout of the object store
 
 Plumbing:
   cat-file (-t|-s|-p) <rev>       inspect an object
@@ -138,6 +148,9 @@ fn dispatch(argv: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
         return Err(usage("missing command"));
     };
     let rest = &argv[1..];
+    let mut note = argv.join(" ");
+    note.truncate(note.floor_char_boundary(100));
+    crate::reflog::set_note(&note);
     match cmd.as_str() {
         "help" | "--help" | "-h" => Ok(writeln!(out, "{USAGE}")?),
         "version" | "--version" | "-V" => Ok(writeln!(out, "vault {}", env!("CARGO_PKG_VERSION"))?),
@@ -197,6 +210,12 @@ fn dispatch(argv: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
             Ok(history::show(&open(cwd)?, rev, out)?)
         }
         "cat-file" => cmd_cat_file(rest, cwd, out),
+        "reflog" => cli_store::cmd_reflog(rest, cwd, out),
+        "repack" => cli_store::cmd_repack(rest, cwd, out),
+        "gc" => cli_store::cmd_gc(rest, cwd, out),
+        "prune" => cli_store::cmd_prune(rest, cwd, out),
+        "fsck" | "verify" => cli_store::cmd_fsck(rest, cwd, out),
+        "count-objects" => cli_store::cmd_count_objects(rest, cwd, out),
         "hash-object" => {
             let p = parse(rest, &[], &["-w"])?;
             let file = p
