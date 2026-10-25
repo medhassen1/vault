@@ -471,6 +471,25 @@ mod tests {
     }
 
     #[test]
+    fn loose_objects_written_in_the_old_format_still_read() {
+        let s = Store::new(temp_dir("store-v1").join("objects"));
+        let body = b"written by an older vault, compressed with format 1\n".repeat(20);
+        let framed = object::frame(Kind::Blob, &body);
+        let id = Id(sha256::digest(&framed));
+        let path = s.path_for(&id);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let old = compress::compress_v1(&framed);
+        assert_ne!(&old[..3], &[0x80, 0x00, 0x02]);
+        fs::write(&path, old).unwrap();
+        assert_eq!(s.read(&id).unwrap(), (Kind::Blob, body.clone()));
+        // Packing it re-encodes the object without changing its id.
+        let packed = pack_objects(&s, &[(Kind::Blob, body.as_slice())]);
+        assert_eq!(packed[0], id);
+        s.remove_loose(&id).unwrap();
+        assert_eq!(s.read(&id).unwrap().1, body);
+    }
+
+    #[test]
     fn prefix_resolution() {
         let s = Store::new(temp_dir("store-prefix").join("objects"));
         let id = s.write(Kind::Blob, b"unique").unwrap();
