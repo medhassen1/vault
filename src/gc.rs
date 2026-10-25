@@ -445,4 +445,108 @@ mod tests {
                 .all(|i| !want.contains(i)));
         }
     }
+
+    /// Tiny deterministic generator so failures reproduce from the seed.
+    struct Rng(u64);
+
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+
+        fn below(&mut self, n: usize) -> usize {
+            (self.next() % n as u64) as usize
+        }
+    }
+
+    /// Random history surgery plus random maintenance. The invariants:
+    /// maintenance never makes a reachable object unreadable; with nothing
+    /// allowed to expire it never loses any object at all; and with
+    /// everything allowed to expire exactly the reachable set remains.
+    fn random_session(seed: u64) {
+        let mut rng = Rng(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
+        let r = repo(&format!("gc-random-{seed}"));
+        let mut commits: Vec<Id> = Vec::new();
+        let mut branch_count = 0;
+        for step in 0..32 {
+            match rng.below(10) {
+                0..=4 => {
+                    let name = format!("f{}.txt", rng.below(4));
+                    let body: String = (0..40 + rng.below(40))
+                        .map(|i| format!("{name} row {i} v{}\n", rng.below(3)))
+                        .collect();
+                    commits.push(commit_file(&r, &name, &body, &format!("step {step}")));
+                }
+                5 if !commits.is_empty() => {
+                    branch_count += 1;
+                    let at = commits[rng.below(commits.len())];
+                    r.write_ref(&format!("refs/heads/b{branch_count}"), &at)
+                        .unwrap();
+                }
+                6 => {
+                    if let Some((name, _)) = r
+                        .branches()
+                        .unwrap()
+                        .into_iter()
+                        .find(|(n, _)| n.starts_with('b'))
+                    {
+                        r.delete_ref(&format!("refs/heads/{name}")).unwrap();
+                    }
+                }
+                7 if !commits.is_empty() => {
+                    let back = commits[rng.below(commits.len())];
+                    r.write_ref("refs/heads/main", &back).unwrap();
+                }
+                8 => {
+                    let opts = RepackOptions {
+                        all: rng.below(2) == 0,
+                        delete: rng.below(3) != 0,
+                        ..RepackOptions::default()
+                    };
+                    repack(&r, &opts).unwrap();
+                }
+                _ => {
+                    let readable: HashSet<Id> = r.store.all_ids().unwrap().into_iter().collect();
+                    let opts = GcOptions {
+                        prune: Expiry::Never,
+                        reflog: Expiry::Never,
+                        ..GcOptions::default()
+                    };
+                    gc(&r, &opts).unwrap();
+                    let after: HashSet<Id> = r.store.all_ids().unwrap().into_iter().collect();
+                    assert_eq!(
+                        after, readable,
+                        "seed {seed} step {step}: gc with no expiry lost objects"
+                    );
+                    assert_all_readable(&r, &after);
+                }
+            }
+        }
+        // Expiring the reflog legitimately shrinks the reachable set, so the
+        // comparison is against what is reachable afterwards.
+        let opts = GcOptions {
+            prune: Expiry::Now,
+            reflog: Expiry::Now,
+            now: far_future(),
+            ..GcOptions::default()
+        };
+        gc(&r, &opts).unwrap();
+        let left: HashSet<Id> = r.store.all_ids().unwrap().into_iter().collect();
+        assert_eq!(left, reachable_ids(&r), "seed {seed}");
+        assert_all_readable(&r, &left);
+        assert!(
+            crate::fsck::fsck(&r).unwrap().problems.is_empty(),
+            "seed {seed}"
+        );
+    }
+
+    #[test]
+    fn random_histories_survive_random_maintenance() {
+        for seed in 1..=8 {
+            random_session(seed);
+        }
+    }
 }
