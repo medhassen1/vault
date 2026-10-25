@@ -193,3 +193,73 @@ fn gc_prune_now_discards_abandoned_history_only_after_reflog_expiry() {
     assert_eq!(vault(&d, &["cat-file", "-t", &doomed_id]).code, 1);
     vault(&d, &["fsck", "-q"]).ok();
 }
+
+#[test]
+fn reflog_records_commits_and_resets_and_resolves_revisions() {
+    let d = repo("st-reflog");
+    commit_file(&d, "a.txt", "one\n", "first");
+    commit_file(&d, "a.txt", "two\n", "second");
+    commit_file(&d, "a.txt", "three\n", "third");
+    vault(&d, &["reset", "--hard", "HEAD~2"]).ok();
+    assert_eq!(read(&d, "a.txt"), "one\n");
+
+    let log = vault(&d, &["reflog"]).ok();
+    let lines: Vec<&str> = log.lines().collect();
+    assert_eq!(lines.len(), 4, "{log}");
+    assert!(lines[0].contains("HEAD@{0}: reset --hard HEAD~2"), "{log}");
+    assert!(lines[1].contains("HEAD@{1}: commit -m third"), "{log}");
+
+    // HEAD@{1} is where we were before the reset: the third commit.
+    let shown = vault(&d, &["show", "HEAD@{1}"]).ok();
+    assert!(shown.contains("third"), "{shown}");
+    vault(&d, &["reset", "--hard", "HEAD@{1}"]).ok();
+    assert_eq!(read(&d, "a.txt"), "three\n");
+
+    let branch_log = vault(&d, &["reflog", "main", "-n", "2"]).ok();
+    assert_eq!(branch_log.lines().count(), 2);
+    assert!(branch_log.contains("main@{0}"));
+}
+
+#[test]
+fn reflog_of_an_unknown_ref_and_bad_indexes_fail_cleanly() {
+    let d = repo("st-reflog-bad");
+    commit_file(&d, "a.txt", "x\n", "only");
+    assert!(vault(&d, &["reflog", "nosuchbranch"])
+        .fail()
+        .contains("not found"));
+    assert!(vault(&d, &["show", "HEAD@{9}"]).fail().contains("only"));
+    assert!(vault(&d, &["show", "HEAD@{x}"])
+        .fail()
+        .contains("bad reflog index"));
+}
+
+#[test]
+fn reflog_expire_empties_old_logs() {
+    let d = repo("st-reflog-expire");
+    commit_file(&d, "a.txt", "x\n", "only");
+    let kept = vault(&d, &["reflog", "expire", "--expire", "1.day"]).ok();
+    assert!(kept.contains("Expired 0"), "{kept}");
+    let gone = vault(&d, &["reflog", "expire", "--expire=now"]).ok();
+    assert!(gone.contains("Expired 2"), "{gone}");
+    assert_eq!(vault(&d, &["reflog"]).code, 1);
+}
+
+#[test]
+fn usage_errors_for_storage_commands() {
+    let d = repo("st-usage");
+    assert_eq!(vault(&d, &["gc", "extra"]).code, 2);
+    assert_eq!(vault(&d, &["repack", "--bogus"]).code, 2);
+    assert_eq!(vault(&d, &["repack", "--window", "x"]).code, 2);
+    assert_eq!(vault(&d, &["count-objects", "extra"]).code, 2);
+    assert!(vault(&d, &["gc", "--prune=whenever"])
+        .fail()
+        .contains("not a valid age"));
+}
+
+#[test]
+fn count_objects_default_output_is_one_line() {
+    let d = history("st-count", 2);
+    let out = vault(&d, &["count-objects"]).ok();
+    assert_eq!(out.lines().count(), 1);
+    assert!(out.contains(" objects, ") && out.contains("KiB"), "{out}");
+}
