@@ -63,6 +63,36 @@ pub struct GcReport {
     pub bytes_after: u64,
 }
 
+/// Loose objects above this number make `gc --auto` run (config `gc.auto`).
+pub const DEFAULT_AUTO_LOOSE: usize = 1000;
+/// Packs above this number make `gc --auto` run (config `gc.autopacklimit`).
+pub const DEFAULT_AUTO_PACKS: usize = 20;
+
+fn config_number(repo: &Repo, key: &str, default: usize) -> Result<usize> {
+    match repo.config_get(key) {
+        None => Ok(default),
+        Some(v) => v.trim().parse().map_err(|_| {
+            crate::error::Error::invalid(format!("{key} must be a whole number, got {v:?}"))
+        }),
+    }
+}
+
+/// Why `gc --auto` should run now, or `None` if the store is tidy enough.
+/// A threshold of 0 disables that check.
+pub fn auto_reason(repo: &Repo) -> Result<Option<String>> {
+    let max_loose = config_number(repo, "gc.auto", DEFAULT_AUTO_LOOSE)?;
+    let max_packs = config_number(repo, "gc.autopacklimit", DEFAULT_AUTO_PACKS)?;
+    let loose = repo.store.loose_ids()?.len();
+    if max_loose > 0 && loose > max_loose {
+        return Ok(Some(format!("{loose} loose objects (limit {max_loose})")));
+    }
+    let packs = repo.store.packs().len();
+    if max_packs > 0 && packs > max_packs {
+        return Ok(Some(format!("{packs} packs (limit {max_packs})")));
+    }
+    Ok(None)
+}
+
 /// Total on-disk size of loose objects and packs.
 pub fn store_bytes(repo: &Repo) -> Result<u64> {
     let mut total = 0;

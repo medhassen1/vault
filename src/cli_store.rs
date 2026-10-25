@@ -76,12 +76,19 @@ pub fn cmd_gc(rest: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
     let p = parse(
         rest,
         &["--prune", "--reflog-expire", "--window", "--depth"],
-        &["-q", "--no-delta"],
+        &["-q", "--no-delta", "--auto"],
     )?;
     if !p.positional.is_empty() {
         return Err(usage("gc takes no arguments"));
     }
     let repo = open(cwd)?;
+    if p.flag("--auto") {
+        match gc::auto_reason(&repo)? {
+            None => return Ok(()),
+            Some(why) if !p.flag("-q") => writeln!(out, "Auto-gc: {why}.")?,
+            Some(_) => {}
+        }
+    }
     let mut opts = GcOptions {
         write: write_options(&p)?,
         ..GcOptions::default()
