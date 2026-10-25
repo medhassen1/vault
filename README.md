@@ -83,7 +83,8 @@ objects once they are two weeks old, treats the stash, the index, stopped
 merges and rebases, and every reflog entry as live, and can be interrupted at
 any point without losing an object. `vault reflog`, `HEAD@{1}`, `fsck`,
 `prune`, `repack` and `verify-pack` round out the toolbox; see
-[`docs/COMMANDS.md`](docs/COMMANDS.md).
+[`docs/COMMANDS.md`](docs/COMMANDS.md), and [`docs/STORAGE.md`](docs/STORAGE.md) for the
+design notes, measurements and limits.
 
 ## How it behaves
 
@@ -102,7 +103,7 @@ any point without losing an object. `vault reflog`, `HEAD@{1}`, `fsck`,
 ```
 src/            library modules (see docs/ARCHITECTURE.md) and the CLI
 tests/          end-to-end tests that run the compiled binary
-docs/           format, architecture, command reference, roadmap
+docs/           format, architecture, command reference, storage notes, roadmap
 scripts/        demo.sh, demo_merge.sh, demo_storage.sh, bench_pack.sh
 completions/    bash completion
 ```
