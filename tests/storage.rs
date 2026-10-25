@@ -289,3 +289,98 @@ fn verify_pack_lists_entries_and_delta_chains() {
     assert_eq!(vault(&d, &["verify-pack"]).code, 2);
     assert_eq!(vault(&d, &["verify-pack", "pack-missing"]).code, 1);
 }
+
+/// Two branches that edit the same line, so merging or rebasing stops.
+fn conflicting(name: &str) -> std::path::PathBuf {
+    let d = repo(name);
+    commit_file(&d, "f.txt", "1\n2\n3\n", "base");
+    vault(&d, &["checkout", "-b", "topic"]).ok();
+    commit_file(&d, "f.txt", "1\nTOPIC\n3\n", "topic edit");
+    commit_file(&d, "topic-only.txt", "topic file\n", "topic file");
+    vault(&d, &["checkout", "main"]).ok();
+    commit_file(&d, "f.txt", "1\nMAIN\n3\n", "main edit");
+    d
+}
+
+#[test]
+fn gc_in_the_middle_of_a_conflicted_merge_loses_nothing() {
+    let d = conflicting("st-gc-merge");
+    assert_eq!(vault(&d, &["merge", "topic"]).code, 1);
+    let unmerged = vault(&d, &["ls-files", "-u"]).ok();
+    assert!(!unmerged.is_empty());
+    vault(&d, &["gc", "--prune=now", "--reflog-expire=now"]).ok();
+    vault(&d, &["fsck", "-q"]).ok();
+    assert_eq!(vault(&d, &["ls-files", "-u"]).ok(), unmerged);
+    // Resolve and finish the merge after the objects moved into a pack.
+    write(&d, "f.txt", "1\nBOTH\n3\n");
+    vault(&d, &["add", "f.txt"]).ok();
+    vault(&d, &["commit", "-m", "merged"]).ok();
+    assert_eq!(read(&d, "topic-only.txt"), "topic file\n");
+    vault(&d, &["fsck", "-q"]).ok();
+}
+
+#[test]
+fn merge_abort_still_works_after_gc() {
+    let d = conflicting("st-gc-abort");
+    assert_eq!(vault(&d, &["merge", "topic"]).code, 1);
+    vault(&d, &["gc", "--prune=now", "--reflog-expire=now"]).ok();
+    vault(&d, &["merge", "--abort"]).ok();
+    assert_eq!(read(&d, "f.txt"), "1\nMAIN\n3\n");
+    assert_eq!(vault(&d, &["status", "-s"]).ok(), "");
+}
+
+#[test]
+fn gc_in_the_middle_of_a_rebase_keeps_the_commits_to_replay() {
+    let d = conflicting("st-gc-rebase");
+    vault(&d, &["checkout", "topic"]).ok();
+    assert_eq!(vault(&d, &["rebase", "main"]).code, 1);
+    vault(&d, &["gc", "--prune=now", "--reflog-expire=now"]).ok();
+    vault(&d, &["fsck", "-q"]).ok();
+    write(&d, "f.txt", "1\nBOTH\n3\n");
+    vault(&d, &["add", "f.txt"]).ok();
+    let out = vault(&d, &["rebase", "--continue"]).ok();
+    assert!(out.contains("Successfully rebased"), "{out}");
+    assert_eq!(read(&d, "topic-only.txt"), "topic file\n");
+    vault(&d, &["fsck", "-q"]).ok();
+}
+
+#[test]
+fn stashed_work_survives_an_aggressive_gc() {
+    let d = repo("st-gc-stash");
+    commit_file(&d, "a.txt", "one\n", "base");
+    write(&d, "a.txt", "work in progress\n");
+    write(&d, "staged.txt", "staged new file\n");
+    vault(&d, &["add", "staged.txt"]).ok();
+    vault(&d, &["stash"]).ok();
+    vault(&d, &["gc", "--prune=now", "--reflog-expire=now"]).ok();
+    vault(&d, &["fsck", "-q"]).ok();
+    vault(&d, &["stash", "pop"]).ok();
+    assert_eq!(read(&d, "a.txt"), "work in progress\n");
+    assert_eq!(read(&d, "staged.txt"), "staged new file\n");
+}
+
+#[test]
+fn staged_but_uncommitted_content_survives_an_aggressive_gc() {
+    let d = repo("st-gc-staged");
+    commit_file(&d, "a.txt", "one\n", "base");
+    write(&d, "new.txt", "only in the index\n");
+    vault(&d, &["add", "new.txt"]).ok();
+    vault(&d, &["gc", "--prune=now", "--reflog-expire=now"]).ok();
+    vault(&d, &["fsck", "-q"]).ok();
+    vault(&d, &["commit", "-m", "add new"]).ok();
+    vault(&d, &["checkout", "HEAD~1"]).ok();
+    assert!(!d.join("new.txt").exists());
+    vault(&d, &["checkout", "main"]).ok();
+    assert_eq!(read(&d, "new.txt"), "only in the index\n");
+}
+
+#[test]
+fn gc_on_an_empty_repository_is_harmless() {
+    let d = repo("st-gc-empty");
+    let out = vault(&d, &["gc"]).ok();
+    assert!(out.contains("Packed 0 objects"), "{out}");
+    vault(&d, &["fsck", "-q"]).ok();
+    commit_file(&d, "a.txt", "after\n", "first");
+    vault(&d, &["gc"]).ok();
+    assert_eq!(vault(&d, &["status", "-s"]).ok(), "");
+}
