@@ -28,8 +28,26 @@
 - Randomised tests for the text merge, merge bases, graph drawing and blame; end-to-end tests
   for conflicts; `scripts/demo_merge.sh` run in CI.
 
+- Storage efficiency: packfiles with a fanout index and per-entry CRC-32, copy/insert delta
+  compression with bounded chains, and transparent reads from loose objects and packs.
+- A second compression format (64 KiB window, hash chains, lazy matching) that every reader
+  recognises next to the original; new objects are written in it.
+- `repack` (`-a`, `-d`, `--no-delta`, `--window`, `--depth`), `gc` (`--prune`, `--reflog-expire`),
+  `prune` (`--expire`, `-n`), `fsck` (alias `verify`; `--dangling`), `count-objects -v` and
+  `verify-pack -v`.
+- Reflogs for HEAD and branches, `reflog` and `reflog expire`, and `HEAD@{n}` / `branch@{n}`
+  revisions.
+- `gc` and `prune` treat refs, the stash, the index, stopped-operation state and reflogs as roots and
+  refuse to run on a damaged object graph.
+- Fault-injection tests for interrupted `repack` and `gc`, a seeded model test of random history
+  surgery against random maintenance, end-to-end tests of `gc` during a merge, rebase and stash,
+  `scripts/demo_storage.sh` and `scripts/bench_pack.sh` (both run in CI).
+
 ### Changed
 - `commit` refuses while conflicts are unresolved and concludes a pending merge with two parents.
 - `checkout` is refused during a merge, cherry-pick, revert or rebase; `reset` also ends a pending
   merge (and is refused during a rebase).
 - `rm` can resolve a conflicted path.
+- Object lookups, prefix resolution and `Store::write` consult packs as well as loose files;
+  writing an object a pack already holds creates no loose copy.
+- Moving a branch or HEAD now appends to a reflog (the command line becomes the entry message).
