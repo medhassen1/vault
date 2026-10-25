@@ -163,4 +163,49 @@ mod tests {
         assert!(err.to_string().contains("refusing"), "{err}");
         assert!(r.store.contains(&junk));
     }
+
+    #[test]
+    fn packed_objects_are_never_touched_by_prune() {
+        use crate::repack::{repack, RepackOptions};
+        let r = repo("prune-packed");
+        commit_file(&r, "a", "x\n", "c");
+        let junk = r
+            .store
+            .write(Kind::Blob, b"unreachable but packed")
+            .unwrap();
+        repack(
+            &r,
+            &RepackOptions {
+                delete: true,
+                ..RepackOptions::default()
+            },
+        )
+        .unwrap();
+        assert!(!r.store.contains_loose(&junk));
+        let opts = PruneOptions {
+            expiry: Expiry::Now,
+            now: far_future(),
+            ..PruneOptions::default()
+        };
+        let rep = prune(&r, &opts).unwrap();
+        assert!(rep.removed.is_empty());
+        assert!(r.store.contains(&junk), "only gc may drop packed objects");
+    }
+
+    #[test]
+    fn repeated_prunes_converge() {
+        let r = repo("prune-twice");
+        commit_file(&r, "a", "x\n", "c");
+        for i in 0..4 {
+            r.store
+                .write(Kind::Blob, format!("junk {i}").as_bytes())
+                .unwrap();
+        }
+        let opts = PruneOptions {
+            expiry: Expiry::Now,
+            ..PruneOptions::default()
+        };
+        assert_eq!(prune(&r, &opts).unwrap().removed.len(), 4);
+        assert_eq!(prune(&r, &opts).unwrap(), PruneReport::default());
+    }
 }
