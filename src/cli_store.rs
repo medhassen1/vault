@@ -210,3 +210,47 @@ pub fn cmd_count_objects(rest: &[String], cwd: &Path, out: &mut dyn Write) -> Ou
     }
     Ok(())
 }
+
+pub fn cmd_reflog(rest: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
+    let (sub, args) = match rest.first().map(String::as_str) {
+        Some("expire") => ("expire", &rest[1..]),
+        Some("show") => ("show", &rest[1..]),
+        _ => ("show", rest),
+    };
+    let repo = open(cwd)?;
+    if sub == "expire" {
+        let p = parse(args, &["--expire"], &[])?;
+        let expiry = match p.value("--expire") {
+            Some(v) => Expiry::parse(v)?,
+            None => Expiry::Age(90 * 86_400),
+        };
+        let n = repo.reflog_expire(expiry)?;
+        writeln!(out, "Expired {n} reflog entries.")?;
+        return Ok(());
+    }
+    let p = parse(args, &["-n"], &[])?;
+    let name = p.positional.first().map(String::as_str).unwrap_or("HEAD");
+    let refname = if name == "HEAD" || name == "@" {
+        "HEAD".to_string()
+    } else {
+        format!("refs/heads/{name}")
+    };
+    let limit = match p.value("-n") {
+        Some(v) => number(v, "-n")?,
+        None => usize::MAX,
+    };
+    let entries = repo.reflog_read(&refname)?;
+    if entries.is_empty() {
+        return Err(Fail::Error(crate::error::Error::not_found(format!(
+            "reflog for {name}"
+        ))));
+    }
+    for (i, e) in entries.iter().rev().take(limit).enumerate() {
+        let id = e
+            .new
+            .map(|id| id.short(12))
+            .unwrap_or_else(|| "(deleted)".to_string());
+        writeln!(out, "{id} {name}@{{{i}}}: {}", e.message)?;
+    }
+    Ok(())
+}
