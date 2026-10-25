@@ -579,4 +579,42 @@ mod tests {
             random_session(seed);
         }
     }
+
+    #[test]
+    fn auto_reason_follows_the_configured_thresholds() {
+        let r = history("gc-auto", 2);
+        assert_eq!(auto_reason(&r).unwrap(), None);
+        r.config_set("gc.auto", "5").unwrap();
+        let why = auto_reason(&r).unwrap().expect("should want a gc");
+        assert!(why.contains("loose objects (limit 5)"), "{why}");
+        r.config_set("gc.auto", "0").unwrap();
+        assert_eq!(auto_reason(&r).unwrap(), None, "0 disables the check");
+        r.config_set("gc.auto", "5").unwrap();
+        gc(&r, &GcOptions::default()).unwrap();
+        assert_eq!(auto_reason(&r).unwrap(), None);
+    }
+
+    #[test]
+    fn auto_reason_counts_packs() {
+        let r = repo("gc-auto-packs");
+        let opts = RepackOptions {
+            delete: true,
+            ..RepackOptions::default()
+        };
+        for v in 0..3 {
+            commit_file(&r, "doc.txt", &doc(v), "v");
+            repack(&r, &opts).unwrap();
+        }
+        assert_eq!(auto_reason(&r).unwrap(), None);
+        r.config_set("gc.autopacklimit", "2").unwrap();
+        let why = auto_reason(&r).unwrap().expect("three packs exceed two");
+        assert!(why.contains("3 packs (limit 2)"), "{why}");
+    }
+
+    #[test]
+    fn auto_reason_rejects_non_numeric_settings() {
+        let r = repo("gc-auto-bad");
+        r.config_set("gc.auto", "plenty").unwrap();
+        assert!(auto_reason(&r).is_err());
+    }
 }
