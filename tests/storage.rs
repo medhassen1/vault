@@ -408,3 +408,57 @@ fn gc_auto_does_nothing_until_a_threshold_is_crossed() {
     vault(&d, &["config", "gc.auto", "many"]).ok();
     assert!(vault(&d, &["gc", "--auto"]).fail().contains("whole number"));
 }
+
+#[test]
+fn large_binary_files_survive_gc_and_checkout() {
+    let d = repo("st-binary");
+    // 300 KiB of reproducible pseudo-random bytes, then small in-place edits.
+    let mut x = 0x2545_f491_4f6c_dd1du64;
+    let mut data: Vec<u8> = (0..300 * 1024)
+        .map(|_| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            (x >> 24) as u8
+        })
+        .collect();
+    let mut versions = Vec::new();
+    for v in 0..5usize {
+        let at = 1000 + v * 50_000;
+        for b in &mut data[at..at + 64] {
+            *b = b.wrapping_add(v as u8 + 1);
+        }
+        std::fs::write(d.join("blob.bin"), &data).unwrap();
+        vault(&d, &["add", "blob.bin"]).ok();
+        vault(&d, &["commit", "-m", &format!("binary v{v}")]).ok();
+        versions.push(data.clone());
+    }
+    let before = vault(&d, &["count-objects", "-v"]).ok();
+    vault(&d, &["gc"]).ok();
+    let after = vault(&d, &["count-objects", "-v"]).ok();
+    assert!(
+        field(&after, "deltas").parse::<usize>().unwrap() >= 3,
+        "{after}"
+    );
+    let kib = |r: &str, k: &str| -> f64 { field(r, k).trim_end_matches(" KiB").parse().unwrap() };
+    assert!(
+        kib(&after, "size-pack") * 2.0 < kib(&before, "size"),
+        "{before}\n{after}"
+    );
+    vault(&d, &["fsck", "-q"]).ok();
+    let log = vault(&d, &["log", "--oneline"]).ok();
+    for (i, id) in log
+        .lines()
+        .map(|l| l.split(' ').next().unwrap())
+        .enumerate()
+    {
+        vault(&d, &["checkout", id]).ok();
+        let want = &versions[4 - i];
+        assert_eq!(
+            &std::fs::read(d.join("blob.bin")).unwrap(),
+            want,
+            "version {}",
+            4 - i
+        );
+    }
+}
