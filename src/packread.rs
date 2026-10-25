@@ -23,6 +23,20 @@ pub struct PackStats {
     pub max_depth: usize,
 }
 
+/// One line of `verify-pack -v` output.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PackLine {
+    pub id: Id,
+    pub kind: Kind,
+    /// Size of the reconstructed object body.
+    pub size: u64,
+    /// Bytes this entry occupies in the pack, header included.
+    pub stored: u64,
+    pub offset: u64,
+    pub depth: usize,
+    pub base: Option<Id>,
+}
+
 /// An open pack: its index in memory and its data file on disk.
 #[derive(Debug)]
 pub struct Pack {
@@ -167,6 +181,28 @@ impl Pack {
             )));
         }
         Ok((h, raw))
+    }
+
+    /// Describe every entry, in offset order.
+    pub fn describe(&self) -> Result<Vec<PackLine>> {
+        let mut lines = Vec::with_capacity(self.index.len());
+        for slot in self.index.slots() {
+            let h = self.header_at(slot.offset)?;
+            let (kind, body) = self
+                .read(&slot.id)?
+                .ok_or_else(|| Error::corrupt("indexed object vanished"))?;
+            lines.push(PackLine {
+                id: slot.id,
+                kind,
+                size: body.len() as u64,
+                stored: h.entry_len(),
+                offset: slot.offset,
+                depth: self.depth(&slot.id)?.unwrap_or(0),
+                base: h.base,
+            });
+        }
+        lines.sort_by_key(|l| l.offset);
+        Ok(lines)
     }
 
     /// Counts of full and delta entries, and the longest delta chain, found
