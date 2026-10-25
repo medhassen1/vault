@@ -6,7 +6,8 @@ _vault() {
     prev="${COMP_WORDS[COMP_CWORD-1]}"
     cmds="init add status commit log diff show cat-file hash-object ls-tree ls-files \
           branch checkout reset tag config rm mv restore clean merge merge-base rebase \
-          cherry-pick revert stash blame help version"
+          cherry-pick revert stash blame reflog repack gc prune fsck verify count-objects \
+          verify-pack help version"
 
     if [[ $COMP_CWORD -eq 1 ]]; then
         COMPREPLY=($(compgen -W "$cmds" -- "$cur"))
@@ -25,6 +26,13 @@ _vault() {
             checkout) COMPREPLY=($(compgen -W "-b --ours --theirs" -- "$cur")); return ;;
             merge-base) COMPREPLY=($(compgen -W "--all --is-ancestor" -- "$cur")); return ;;
             ls-files) COMPREPLY=($(compgen -W "-u" -- "$cur")); return ;;
+            repack) COMPREPLY=($(compgen -W "-a -d -q --no-delta --window --depth" -- "$cur")); return ;;
+            gc) COMPREPLY=($(compgen -W "--prune= --reflog-expire= -q --no-delta --window --depth" -- "$cur")); return ;;
+            prune) COMPREPLY=($(compgen -W "--expire -n -v" -- "$cur")); return ;;
+            fsck|verify) COMPREPLY=($(compgen -W "--dangling -q --quiet" -- "$cur")); return ;;
+            count-objects) COMPREPLY=($(compgen -W "-v" -- "$cur")); return ;;
+            verify-pack) COMPREPLY=($(compgen -W "-v" -- "$cur")); return ;;
+            reflog) COMPREPLY=($(compgen -W "show expire -n --expire" -- "$cur")); return ;;
         esac
     fi
 
