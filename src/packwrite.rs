@@ -448,4 +448,62 @@ mod tests {
             .unwrap();
         assert_eq!(info.deltas, 0);
     }
+
+    #[test]
+    fn random_object_sets_round_trip_through_packs() {
+        let mut x = 0x0123_4567_89ab_cdefu64;
+        let mut next = move |n: usize| -> usize {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            (x % n.max(1) as u64) as usize
+        };
+        for round in 0..25 {
+            let dir = temp_dir(&format!("pw-random-{round}"));
+            let families = 1 + next(4);
+            let mut objs: Vec<Packable> = Vec::new();
+            let mut seen = std::collections::HashSet::new();
+            for f in 0..families {
+                let mut text: Vec<u8> = (0..(30 + next(200)))
+                    .flat_map(|i| format!("family {f} row {i} padding padding\n").into_bytes())
+                    .collect();
+                for v in 0..(1 + next(8)) {
+                    if text.len() > 20 {
+                        let at = next(text.len() - 10);
+                        let cut = (at + next(30)).min(text.len());
+                        text.splice(at..cut, format!("<edit {v}>").bytes());
+                    }
+                    let kind = match next(6) {
+                        0 => Kind::Tree,
+                        1 => Kind::Commit,
+                        _ => Kind::Blob,
+                    };
+                    let p = packable(kind, &text, &format!("file{f}"));
+                    if seen.insert(p.id) {
+                        objs.push(p);
+                    }
+                }
+            }
+            for _ in 0..next(5) {
+                let tiny = vec![next(256) as u8; next(30)];
+                let p = packable(Kind::Blob, &tiny, "");
+                if seen.insert(p.id) {
+                    objs.push(p);
+                }
+            }
+            let opts = WriteOptions {
+                window: 1 + next(12),
+                max_depth: 1 + next(8),
+                deltas: next(5) != 0,
+            };
+            let info = write_pack(&dir, objs.clone(), &opts).unwrap().unwrap();
+            let pack = Pack::open(&info.idx_path).unwrap();
+            assert!(pack.verify().unwrap().is_empty(), "round {round}");
+            for o in &objs {
+                let (kind, body) = pack.read(&o.id).unwrap().unwrap();
+                assert_eq!((kind, body), (o.kind, o.body.clone()), "round {round}");
+                assert!(pack.depth(&o.id).unwrap().unwrap() <= opts.max_depth);
+            }
+        }
+    }
 }
