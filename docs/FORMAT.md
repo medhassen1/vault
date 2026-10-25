@@ -230,6 +230,24 @@ A ref file holds one hex id and a newline. Branch names may contain `/`
 Names may not start with `-`, `.` or `/`, contain `..`, `//`, control
 characters or any of ` ~^:?*[\`, or end in `/`, `.` or `.lock`.
 
+## Reflogs
+
+`logs/HEAD` and `logs/refs/heads/<branch>` each hold one line per movement,
+oldest first:
+
+```
+<old id> <new id> <unix time> <message>
+```
+
+A missing side (a ref being created or deleted) is 64 zeros. The message is
+the command line that caused the movement, for example `commit -m fix` or
+`reset --hard HEAD~2`; newlines in it become spaces. Moving a branch that
+HEAD points at writes both logs. Tags have no reflog, and deleting a branch
+deletes its log. Revisions `HEAD@{n}` and `<branch>@{n}` select the *n*-th
+newest entry's new id. Reflog entries count as roots for `gc`, `prune` and
+`fsck`, so commits stay recoverable until the entry expires (90 days by
+default).
+
 ## Configuration and identity
 
 `config` keys used today: `user.name` and `user.email`. The environment
