@@ -263,3 +263,29 @@ fn count_objects_default_output_is_one_line() {
     assert_eq!(out.lines().count(), 1);
     assert!(out.contains(" objects, ") && out.contains("KiB"), "{out}");
 }
+
+#[test]
+fn verify_pack_lists_entries_and_delta_chains() {
+    let d = history("st-verify-pack", 6);
+    vault(&d, &["gc"]).ok();
+    let name = std::fs::read_dir(d.join(".vault/objects/pack"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .find(|n| n.ends_with(".idx"))
+        .unwrap();
+    let name = name.trim_end_matches(".idx").to_string();
+    let brief = vault(&d, &["verify-pack", &name]).ok();
+    assert_eq!(brief.trim(), format!("{name}: ok"));
+    let long = vault(&d, &["verify-pack", "-v", &name]).ok();
+    assert!(long.contains("chain length"), "{long}");
+    let blobs = long.lines().filter(|l| l.contains(" blob ")).count();
+    assert!(blobs >= 7, "{long}");
+    // Delta lines carry a depth and a base id as two extra columns.
+    let delta_lines = long
+        .lines()
+        .filter(|l| l.split_whitespace().count() == 7)
+        .count();
+    assert!(delta_lines >= 4, "{long}");
+    assert_eq!(vault(&d, &["verify-pack"]).code, 2);
+    assert_eq!(vault(&d, &["verify-pack", "pack-missing"]).code, 1);
+}
