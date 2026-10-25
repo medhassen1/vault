@@ -1,4 +1,4 @@
-.PHONY: build release test lint fmt fmt-check check demo demo-merge clean
+.PHONY: build release test lint fmt fmt-check check demo demo-merge demo-storage bench-pack clean
 
 build:
 	cargo build
@@ -25,6 +25,12 @@ demo: release
 
 demo-merge: release
 	./scripts/demo_merge.sh target/release/vault
+
+demo-storage: release
+	./scripts/demo_storage.sh target/release/vault
+
+bench-pack: release
+	./scripts/bench_pack.sh 400 30
 
 clean:
 	cargo clean
