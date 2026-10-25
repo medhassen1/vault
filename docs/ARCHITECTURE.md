@@ -6,12 +6,14 @@ it in this list.
 
 | layer | modules | responsibility |
 | --- | --- | --- |
-| primitives | `hex`, `sha256`, `compress`, `timefmt`, `error`, `id` | no knowledge of repositories |
+| primitives | `hex`, `sha256`, `crc32`, `compress`, `delta`, `expiry`, `timefmt`, `error`, `id` | no knowledge of repositories |
 | data model | `object`, `store`, `tree`, `commit` | framing, loose objects, trees, commits |
+| packs | `packidx`, `pack`, `packwrite`, `packread` | index, entry format, delta planning and writing, reading with delta chains |
 | state | `index`, `ignore`, `repo`, `refs`, `worktree` | staging area, config, HEAD, branches, files on disk |
 | algorithms | `diff`, `diffview`, `status`, `history`, `mergebase`, `merge3`, `treemerge`, `rename`, `graph`, `blame` | Myers diff, snapshot comparison, ancestry walks, the three-way merge stack, rename detection, graph drawing, line attribution |
 | operations | `stage`, `switch`, `branches`, `fileops`, `inspect`, `apply`, `merge`, `pick`, `rebase`, `stash`, `resolve`, `opstate` | the commands themselves |
-| interface | `args`, `cli`, `cli_ops` | option parsing and dispatch |
+| maintenance | `reach`, `repack`, `gc`, `prune`, `fsck`, `counts`, `fault`, `reflog` | what is reachable, repacking, garbage collection, verification, size reports, reflogs |
+| interface | `args`, `cli`, `cli_ops`, `cli_store` | option parsing and dispatch |
 
 ## Data flow of a commit
 
@@ -79,9 +81,55 @@ through `switch::reset_inner`, which also clears the stale markers.
 
 ## Integrity
 
-Every object read re-hashes its content. The store never overwrites an
-existing object, writes through a temporary file and `rename`, and the index
-and refs are replaced atomically the same way.
+Every object read re-hashes its content, whether it came from a loose file or
+from a pack. The store never overwrites an existing object, writes through a
+temporary file and `rename`, and the index and refs are replaced atomically
+the same way.
+
+## Loose objects and packs
+
+`Store` is the only module that knows where an object lives. `read` tries the
+loose file, then each pack; `contains`, `all_ids` and prefix lookup see both.
+Packs are found by listing `objects/pack/*.idx` and cached in the store; the
+cache is refreshed when the directory's modification time or file count
+changes, and maintenance commands call `invalidate_packs` after touching the
+directory. A pack that cannot be opened is skipped by readers and reported by
+`fsck`.
+
+`packwrite` decides how to store each object (see `docs/FORMAT.md` for the
+rules), `packread` reconstructs it by following a delta chain down to a full
+entry. Deltas only ever point at objects of the same pack, so a pack is
+self-contained and can be verified or removed on its own.
+
+## Reachability and maintenance
+
+`reach::roots` collects every id the repository still needs (refs, HEAD,
+operation markers, the stash, rebase state, the index and all reflogs) and
+`reach::walk` follows commits, trees and blobs from there, recording missing
+or unreadable objects instead of aborting. `walk_checked` is the gate used by
+`gc` and `prune`: they refuse to delete anything unless the graph is whole.
+
+`gc` is ordered so that every step leaves a repository in which every object
+that was readable before is still readable:
+
+1. expire old reflog entries;
+2. walk reachability (and bail out if the graph is damaged);
+3. write the single new pack containing all reachable objects, index last;
+4. copy recent unreachable objects that live only in old packs out as loose files;
+5. delete loose files that the new pack now holds, and expired loose junk;
+6. delete the old packs, index first;
+7. remove stale temporary files.
+
+`fault::Fault` lets tests make `gc` or `repack` fail between those steps, and
+the tests then check that nothing was lost and that a second run finishes
+the work.
+
+## Reflogs
+
+`Repo::write_ref`, `set_head_branch` and `set_head_detached` append to
+`logs/` whenever a branch or HEAD actually moves. The message is a
+thread-local note that the CLI sets to the command line before dispatching,
+so library callers get the generic note `update`.
 
 ## Testing
 
@@ -98,4 +146,13 @@ and refs are replaced atomically the same way.
 * Merge, rebase, cherry-pick, stash, conflict and criss-cross scenarios have
   both unit tests and end-to-end tests (`tests/merging.rs`,
   `tests/conflicts.rs`, `tests/rebasing.rs`, `tests/stashing.rs`).
-* `scripts/demo_merge.sh` runs a full tour and is part of CI.
+* Storage has its own layers of tests: delta and compression round trips on
+  random edits and random garbage input, pack writing and reading over random
+  object families (including hand-assembled malformed packs: missing bases,
+  delta cycles, lying headers), a seeded model test that applies random
+  history surgery and random `repack`/`gc` runs and checks no reachable
+  object is ever lost, fault-injection tests for interrupted maintenance,
+  and end-to-end tests (`tests/storage.rs`) that run `gc` in the middle of a
+  merge, rebase and stash.
+* `scripts/demo_merge.sh` and `scripts/demo_storage.sh` run full tours, and
+  `scripts/bench_pack.sh` a small benchmark; all are part of CI.
