@@ -384,3 +384,27 @@ fn gc_on_an_empty_repository_is_harmless() {
     vault(&d, &["gc"]).ok();
     assert_eq!(vault(&d, &["status", "-s"]).ok(), "");
 }
+
+#[test]
+fn gc_auto_does_nothing_until_a_threshold_is_crossed() {
+    let d = history("st-auto", 3);
+    let quiet = vault(&d, &["gc", "--auto"]).ok();
+    assert_eq!(quiet, "", "nothing to do yet");
+    assert_eq!(
+        field(&vault(&d, &["count-objects", "-v"]).ok(), "packs"),
+        "0"
+    );
+
+    vault(&d, &["config", "gc.auto", "10"]).ok();
+    let out = vault(&d, &["gc", "--auto"]).ok();
+    assert!(out.starts_with("Auto-gc: "), "{out}");
+    assert!(out.contains("loose objects (limit 10)"), "{out}");
+    assert_eq!(
+        field(&vault(&d, &["count-objects", "-v"]).ok(), "packs"),
+        "1"
+    );
+    // Now the store is tidy, so --auto is quiet again.
+    assert_eq!(vault(&d, &["gc", "--auto"]).ok(), "");
+    vault(&d, &["config", "gc.auto", "many"]).ok();
+    assert!(vault(&d, &["gc", "--auto"]).fail().contains("whole number"));
+}
