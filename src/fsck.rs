@@ -313,4 +313,36 @@ mod tests {
         assert!(rep.is_ok());
         assert_eq!(rep, FsckReport::default());
     }
+
+    #[test]
+    fn a_damaged_reflog_is_reported_and_the_rest_still_checked() {
+        let r = healthy("fsck-badlog");
+        fs::write(
+            r.dir.join("logs").join("HEAD"),
+            "this is not a reflog line\n",
+        )
+        .unwrap();
+        let rep = fsck(&r).unwrap();
+        assert!(
+            rep.problems.iter().any(|p| p.contains("reflog HEAD")),
+            "{:?}",
+            rep.problems
+        );
+        assert!(rep
+            .problems
+            .iter()
+            .any(|p| p.contains("cannot collect all roots")));
+        // The graph from the plain refs was still walked: no bogus dangling noise.
+        assert!(rep.dangling.is_empty(), "{:?}", rep.dangling);
+    }
+
+    #[test]
+    fn gc_refuses_to_run_with_a_damaged_reflog() {
+        let r = healthy("gc-badlog");
+        fs::write(r.dir.join("logs").join("HEAD"), "garbage\n").unwrap();
+        let before = r.store.all_ids().unwrap();
+        assert!(gc(&r, &GcOptions::default()).is_err());
+        assert_eq!(r.store.all_ids().unwrap(), before);
+        assert!(r.store.packs().is_empty());
+    }
 }
