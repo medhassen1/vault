@@ -433,6 +433,44 @@ mod tests {
     }
 
     #[test]
+    fn packs_added_later_are_noticed_without_an_explicit_refresh() {
+        let s = Store::new(temp_dir("store-late-pack").join("objects"));
+        assert!(s.packs().is_empty());
+        let ids = pack_objects(&s, &[(Kind::Blob, b"first pack")]);
+        s.invalidate_packs();
+        assert_eq!(s.packs().len(), 1);
+        // A second pack appears behind the cache's back (another process).
+        use crate::packwrite::{write_pack, Packable, WriteOptions};
+        let body = b"second pack, written without telling the store".to_vec();
+        let second = Packable {
+            id: object::hash(Kind::Blob, &body),
+            kind: Kind::Blob,
+            body,
+            hint: String::new(),
+        };
+        let second_id = second.id;
+        write_pack(&s.pack_dir(), vec![second], &WriteOptions::default()).unwrap();
+        assert_eq!(s.packs().len(), 2);
+        assert!(s.contains(&second_id) && s.contains(&ids[0]));
+        // And a pack removed behind its back disappears again.
+        let name = s.packs()[0].name().to_string();
+        for ext in ["idx", "pack"] {
+            fs::remove_file(s.pack_dir().join(format!("{name}.{ext}"))).unwrap();
+        }
+        assert_eq!(s.packs().len(), 1);
+    }
+
+    #[test]
+    fn an_index_without_a_readable_pack_is_skipped_not_fatal() {
+        let s = Store::new(temp_dir("store-bad-pack").join("objects"));
+        let ids = pack_objects(&s, &[(Kind::Blob, b"good pack content")]);
+        fs::write(s.pack_dir().join("pack-garbage.idx"), b"not an index").unwrap();
+        s.invalidate_packs();
+        assert_eq!(s.packs().len(), 1);
+        assert!(s.contains(&ids[0]));
+    }
+
+    #[test]
     fn prefix_resolution() {
         let s = Store::new(temp_dir("store-prefix").join("objects"));
         let id = s.write(Kind::Blob, b"unique").unwrap();
