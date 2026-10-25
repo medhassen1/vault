@@ -74,6 +74,75 @@ chains (up to 48 candidates per position) and one step of lazy matching.
 The decoder applies the same checks as for format 1 and refuses outputs
 larger than 4 GiB regardless of what the header claims.
 
+## Deltas
+
+A delta rebuilds one object body (the target) from another (the base).
+
+```
+varint(base length)  varint(target length)  instruction*
+```
+
+* `01`..`7f` — insert: the next *n* bytes (where *n* is the instruction byte)
+  are copied to the output.
+* `80` — copy: followed by `varint(offset)` and `varint(length)` into the base.
+* `00` and `81`..`ff` are invalid.
+
+Applying a delta checks that the base length matches, every copy lies inside
+the base, the output never exceeds the declared target length, and that it
+ends at exactly that length. Targets above 1 GiB are refused. The encoder
+indexes the base in aligned 16-byte blocks keyed by a rolling hash, scans the
+target, extends each match forwards and backwards, and emits inserts for the
+gaps. `varint` is little-endian base-128: seven bits per byte, high bit set
+on all but the last.
+
+## Packs
+
+A pack stores many objects in one file, some as deltas against others.
+
+```
+"VPAK"  version:u32 (=1)  count:u32          (big-endian)
+entry * count
+checksum:32                                   SHA-256 of everything before it
+
+entry := type:u8  raw_len:varint  [base_id:32 if type == 4]
+         comp_len:varint  compressed[comp_len]
+```
+
+Entry types: 1 blob, 2 tree, 3 commit, 4 delta. For a full entry `raw_len` is
+the body length; for a delta it is the length of the delta program. The
+payload is compressed with LZSS format 2. A delta's base is named by id and
+must be another entry in the same pack; a reader follows the chain down to a
+full entry and applies the deltas back up. Chains are limited to 50 deltas
+when writing and 200 when reading, so a corrupt cycle cannot loop forever.
+
+Entries are laid out sorted by kind, then file-name hint, then largest
+first, so versions of one file sit together. Each object is compared with up
+to 10 of the entries before it (2 for objects above 4 MiB) and stored as a
+delta when the best delta, plus its 33 bytes of header, is under three
+quarters of the full size. Objects under 64 bytes are never deltified.
+
+### Pack index
+
+```
+"VIDX"  version:u32 (=1)  fanout[256]:u32
+ids[n]:32   crc32[n]:u32   offset[n]:u64
+pack_checksum:32   index_checksum:32
+```
+
+All integers are big-endian. `fanout[b]` is the number of ids whose first
+byte is at most `b`; a lookup binary-searches only the ids sharing the
+wanted id's first byte. `crc32` is the CRC-32 (IEEE) of the whole entry as
+stored, `offset` its position in the pack file, `pack_checksum` a copy of the
+pack's trailer, and `index_checksum` the SHA-256 of the index so far. Ids are
+strictly increasing; a decoder rejects an index whose fanout, size or
+ordering disagree.
+
+A pack is named `pack-` plus the first 32 hex digits of its checksum, so
+identical contents give an identical name. Writing creates temporary files,
+renames the `.pack` into place and the `.idx` last; a `.pack` without an
+`.idx` is an unfinished write and readers ignore it. Removal deletes the
+`.idx` first for the same reason.
+
 ## Blob
 
 The file's bytes, unchanged.
