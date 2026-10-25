@@ -14,7 +14,7 @@ object's hash. The format is documented in [`docs/FORMAT.md`](docs/FORMAT.md).
 * No external crates: SHA-256, the compressor, the Myers diff, the option
   parser and the date formatter are all in this repository.
 * `#![forbid(unsafe_code)]`.
-* About 450 tests, including end-to-end tests that drive the real binary and
+* About 470 tests, including end-to-end tests that drive the real binary and
   randomised tests of the diff, merge, compression, pack and gc code.
 
 ## Try it
