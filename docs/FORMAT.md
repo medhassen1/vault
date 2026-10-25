@@ -8,6 +8,9 @@ Everything lives in `<repo>/.vault/`:
   config          "key = value" lines
   index           the staging area, one text line per file
   objects/ab/cdef...   loose objects (the file name is the id minus 2 hex digits)
+  objects/pack/        packs: pack-<hash>.pack with its pack-<hash>.idx
+  logs/HEAD            reflog of HEAD
+  logs/refs/heads/...  reflog of each branch
   refs/heads/...  branch tips, one id per file
   refs/tags/...   lightweight tags, one id per file
 ```
@@ -34,7 +37,9 @@ LZSS format (below). Reading an object decompresses it, re-hashes the result
 and compares with the id from the file name; a mismatch is reported as
 corruption. Files are written to a temporary name and renamed into place.
 
-### LZSS stream
+### LZSS stream, format 1
+
+The format used before packs existed; every reader still accepts it.
 
 ```
 varint(original length)
@@ -47,6 +52,27 @@ byte is `distance-1 >> 4` and whose second byte is
 `((distance-1) & 15) << 4 | (length - 3)`. Distances are 1 to 4096 and lengths
 3 to 18. The decoder rejects matches that reach before the start of the
 output, overrun the declared length, or leave trailing bytes.
+
+### LZSS stream, format 2
+
+Everything is written in this format now (loose objects and pack entries).
+A format 2 stream begins with the three bytes `80 00 02`. No format 1 stream
+can start that way: it would be a length of zero written in a non-canonical
+way, which the format 1 writer never produces. The decoder therefore
+recognises the format from the first three bytes.
+
+```
+80 00 02
+varint(original length)
+group*       group := control byte, then up to 8 items
+```
+
+Items are as in format 1 except that a match is three bytes: a big-endian
+`u16` holding `distance-1` followed by one byte holding `length-3`. Distances
+are 1 to 65536 and lengths 3 to 258. The encoder finds matches with hash
+chains (up to 48 candidates per position) and one step of lazy matching.
+The decoder applies the same checks as for format 1 and refuses outputs
+larger than 4 GiB regardless of what the header claims.
 
 ## Blob
 
