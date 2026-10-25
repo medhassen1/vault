@@ -4,7 +4,8 @@ A small Git-like version control system written in dependency-free Rust.
 Vault stores snapshots of a directory as content-addressed objects (blobs,
 trees and commits), keeps a staging area, and offers the everyday local
 workflow: `init`, `add`, `commit`, `status`, `log`, `diff`, `branch`,
-`checkout`, `reset`, `tag`, `rm`, `mv`, `restore` and `clean`.
+`checkout`, `reset`, `tag`, `rm`, `mv`, `restore` and `clean`, plus
+merging, rebasing, stashing, blame, packed storage and garbage collection.
 
 It does not interoperate with real Git. Objects are identified by SHA-256,
 stored with a compact LZ compression of its own, and every read verifies the
@@ -13,7 +14,8 @@ object's hash. The format is documented in [`docs/FORMAT.md`](docs/FORMAT.md).
 * No external crates: SHA-256, the compressor, the Myers diff, the option
   parser and the date formatter are all in this repository.
 * `#![forbid(unsafe_code)]`.
-* About 140 tests, including end-to-end tests that drive the real binary.
+* About 450 tests, including end-to-end tests that drive the real binary and
+  randomised tests of the diff, merge, compression, pack and gc code.
 
 ## Try it
 
@@ -59,6 +61,30 @@ renames, criss-cross histories get a recursive merge base, and `cherry-pick`,
 `revert`, `rebase`, `stash` and `blame` build on the same machinery. Run
 `make demo-merge` for a tour.
 
+## Storage
+
+Objects begin life as loose compressed files. `vault gc` packs them: all
+reachable objects go into one pack file with a sorted index, and similar
+versions of a file are stored as small deltas against each other.
+
+```
+$ vault count-objects -v      # 401 commits, 30 files, loose
+count: 1633          size: 1013.0 KiB
+$ vault gc
+Packed 1633 objects (823 as deltas); store went from 1013.0 KiB to 278.5 KiB.
+$ vault fsck
+Checked 0 loose and 1633 packed objects in 1 packs; 0 dangling.
+```
+
+On that synthetic history (`make bench-pack`) the store shrinks 3.6x, `gc`
+takes about half a second, and `log` and `checkout` stay within a few
+milliseconds of their loose-object speed. `gc` only deletes unreachable
+objects once they are two weeks old, treats the stash, the index, stopped
+merges and rebases, and every reflog entry as live, and can be interrupted at
+any point without losing an object. `vault reflog`, `HEAD@{1}`, `fsck`,
+`prune`, `repack` and `verify-pack` round out the toolbox; see
+[`docs/COMMANDS.md`](docs/COMMANDS.md).
+
 ## How it behaves
 
 * `checkout` refuses to overwrite staged changes, locally modified files or
@@ -77,7 +103,7 @@ renames, criss-cross histories get a recursive merge base, and `cherry-pick`,
 src/            library modules (see docs/ARCHITECTURE.md) and the CLI
 tests/          end-to-end tests that run the compiled binary
 docs/           format, architecture, command reference, roadmap
-scripts/        demo.sh, demo_merge.sh
+scripts/        demo.sh, demo_merge.sh, demo_storage.sh, bench_pack.sh
 completions/    bash completion
 ```
 
@@ -87,12 +113,15 @@ completions/    bash completion
 make check     # rustfmt, clippy with -D warnings, all tests
 make demo      # build a release binary and run scripts/demo.sh
 make demo-merge  # the same for merging, rebasing, stashing and blame
+make demo-storage  # gc, verify-pack, reflog and pruning
+make bench-pack  # loose versus packed size and speed on a synthetic history
 ```
 
 ## Status
 
-Day 2 of a five-day build: the complete local workflow plus merging. Packfiles
-and remotes are planned in [`docs/ROADMAP.md`](docs/ROADMAP.md).
+Day 3 of a five-day build: the complete local workflow, merging, and packed
+storage with garbage collection. Remotes (a TCP protocol, `clone`, `fetch`,
+`push`) are planned in [`docs/ROADMAP.md`](docs/ROADMAP.md).
 
 ## Licence
 
