@@ -131,6 +131,7 @@ while they run.
 | `vault repack --no-delta` | store everything in full |
 | `vault repack --window N --depth N` | compare each object with the previous *N* (default 10); allow delta chains up to *N* long (default 50) |
 | `vault gc [--prune=AGE] [--reflog-expire=AGE]` | expire old reflog entries, pack every reachable object into a single pack, drop the old packs and loose copies, and delete unreachable objects older than `--prune` (default `2.weeks`) |
+| `vault gc --auto` | do nothing unless there are more than `gc.auto` loose objects (default 1000) or more than `gc.autopacklimit` packs (default 20); `0` turns a check off. Otherwise behaves like `gc` and says why it ran |
 | `vault prune [--expire AGE] [-n] [-v]` | delete unreachable *loose* objects older than `AGE` (default `2.weeks`); `-n` lists what would go |
 | `vault fsck [--dangling] [-q]` | verify every pack, loose object and packed object, the graph reachable from refs and the index, and that refs point at commits; exits 1 and prints each problem if anything is wrong. `--dangling` lists unreachable objects. `verify` is an alias |
 | `vault count-objects [-v]` | number and size of loose objects; with `-v` also packs, packed objects, delta count, longest chain, loose objects already packed and stray files |

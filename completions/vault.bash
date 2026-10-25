@@ -27,7 +27,7 @@ _vault() {
             merge-base) COMPREPLY=($(compgen -W "--all --is-ancestor" -- "$cur")); return ;;
             ls-files) COMPREPLY=($(compgen -W "-u" -- "$cur")); return ;;
             repack) COMPREPLY=($(compgen -W "-a -d -q --no-delta --window --depth" -- "$cur")); return ;;
-            gc) COMPREPLY=($(compgen -W "--prune= --reflog-expire= -q --no-delta --window --depth" -- "$cur")); return ;;
+            gc) COMPREPLY=($(compgen -W "--auto --prune= --reflog-expire= -q --no-delta --window --depth" -- "$cur")); return ;;
             prune) COMPREPLY=($(compgen -W "--expire -n -v" -- "$cur")); return ;;
             fsck|verify) COMPREPLY=($(compgen -W "--dangling -q --quiet" -- "$cur")); return ;;
             count-objects) COMPREPLY=($(compgen -W "-v" -- "$cur")); return ;;

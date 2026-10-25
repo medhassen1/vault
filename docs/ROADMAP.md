@@ -41,7 +41,8 @@
       interrupted runs lose nothing (fault-injection tests)
 - [x] Benchmark of loose versus packed stores (`scripts/bench_pack.sh`)
 - [ ] Thin packs and cross-pack delta bases (a pack's deltas stay inside the pack)
-- [ ] Incremental `gc --auto` heuristics and multi-process locking (maintenance assumes a single writer)
+- [x] `gc --auto` with `gc.auto` / `gc.autopacklimit` thresholds
+- [ ] Multi-process locking (maintenance assumes a single writer)
 
 ## Day 4 - Remotes
 - [ ] A simple TCP protocol for object transfer
