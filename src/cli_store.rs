@@ -254,3 +254,61 @@ pub fn cmd_reflog(rest: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
     }
     Ok(())
 }
+
+pub fn cmd_verify_pack(rest: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
+    let p = parse(rest, &[], &["-v"])?;
+    let repo = open(cwd)?;
+    let [target] = p.positional.as_slice() else {
+        return Err(usage("verify-pack needs a pack name or index path"));
+    };
+    let direct = std::path::PathBuf::from(target);
+    let idx = if direct.extension().is_some_and(|e| e == "idx") {
+        direct
+    } else {
+        let name = target.trim_end_matches(".pack");
+        repo.store.pack_dir().join(format!("{name}.idx"))
+    };
+    let pack = crate::packread::Pack::open(&idx)?;
+    let problems = pack.verify()?;
+    if p.flag("-v") {
+        for l in pack.describe()? {
+            match l.base {
+                Some(b) => writeln!(
+                    out,
+                    "{} {:<6} {} {} {} {} {}",
+                    l.id,
+                    l.kind.name(),
+                    l.size,
+                    l.stored,
+                    l.offset,
+                    l.depth,
+                    b
+                )?,
+                None => writeln!(
+                    out,
+                    "{} {:<6} {} {} {}",
+                    l.id,
+                    l.kind.name(),
+                    l.size,
+                    l.stored,
+                    l.offset
+                )?,
+            }
+        }
+        let st = pack.stats()?;
+        writeln!(
+            out,
+            "non delta: {} objects\nchain length {}: {} objects",
+            st.full, st.max_depth, st.deltas
+        )?;
+    }
+    if problems.is_empty() {
+        writeln!(out, "{}: ok", pack.name())?;
+        Ok(())
+    } else {
+        for pr in &problems {
+            writeln!(out, "error: {pr}")?;
+        }
+        Err(Fail::Stopped)
+    }
+}

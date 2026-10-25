@@ -72,6 +72,7 @@ Storage:
   prune [--expire AGE] [-n]       delete old unreachable loose objects
   fsck [--dangling]               verify every object, pack and ref
   count-objects [-v]              size and layout of the object store
+  verify-pack [-v] <pack>         check one pack; -v lists its entries and delta chains
 
 Plumbing:
   cat-file (-t|-s|-p) <rev>       inspect an object
@@ -216,6 +217,7 @@ fn dispatch(argv: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
         "prune" => cli_store::cmd_prune(rest, cwd, out),
         "fsck" | "verify" => cli_store::cmd_fsck(rest, cwd, out),
         "count-objects" => cli_store::cmd_count_objects(rest, cwd, out),
+        "verify-pack" => cli_store::cmd_verify_pack(rest, cwd, out),
         "hash-object" => {
             let p = parse(rest, &[], &["-w"])?;
             let file = p
