@@ -116,6 +116,58 @@ written.
 
 `vault status -M` shows a staged move as one `R  old -> new` row.
 
+## Storage and maintenance
+
+Objects start out loose, one compressed file each. Packs store many objects
+in one file with similar versions kept as deltas; they are smaller and need
+far fewer files. Every command reads loose objects and packs transparently,
+and none of the maintenance commands change what the repository contains,
+only how it is stored. They assume nothing else is writing to the repository
+while they run.
+
+| command | effect |
+| --- | --- |
+| `vault repack [-a] [-d] [-q]` | pack loose objects that no pack holds yet. `-a` repacks every object into one new pack; `-d` then deletes the loose copies (and, with `-a`, the old packs) |
+| `vault repack --no-delta` | store everything in full |
+| `vault repack --window N --depth N` | compare each object with the previous *N* (default 10); allow delta chains up to *N* long (default 50) |
+| `vault gc [--prune=AGE] [--reflog-expire=AGE]` | expire old reflog entries, pack every reachable object into a single pack, drop the old packs and loose copies, and delete unreachable objects older than `--prune` (default `2.weeks`) |
+| `vault prune [--expire AGE] [-n] [-v]` | delete unreachable *loose* objects older than `AGE` (default `2.weeks`); `-n` lists what would go |
+| `vault fsck [--dangling] [-q]` | verify every pack, loose object and packed object, the graph reachable from refs and the index, and that refs point at commits; exits 1 and prints each problem if anything is wrong. `--dangling` lists unreachable objects. `verify` is an alias |
+| `vault count-objects [-v]` | number and size of loose objects; with `-v` also packs, packed objects, delta count, longest chain, loose objects already packed and stray files |
+| `vault verify-pack [-v] <pack>` | check one pack by name or `.idx` path; `-v` lists each entry with its kind, size, stored size, offset, and delta depth and base |
+| `vault reflog [ref] [-n N]` | where HEAD (or a branch) used to point, newest first, as `id ref@{n}: command` |
+| `vault reflog expire [--expire AGE]` | drop reflog entries older than `AGE` (default `90.days`) |
+
+`AGE` is `now`, `never`, a number of seconds, or a number with a unit:
+`s`, `m`, `h`, `d`, `w`, optionally spelled out and dotted (`2.weeks`,
+`3 days`, `90m`).
+
+What counts as reachable, and therefore safe from `gc` and `prune`: every
+branch and tag, HEAD, the stash, the operation markers of a stopped merge,
+cherry-pick, revert or rebase (including the commits a rebase still has to
+replay), every blob in the index (including all three sides of a conflict),
+and every commit named in any reflog. `gc` and `prune` first walk that whole
+graph and refuse to delete anything if an object it needs is missing or
+damaged (run `vault fsck` to see which).
+
+An unreachable object is never deleted until it is old enough, so a commit
+you abandoned this morning survives `gc`. Objects that only a pack holds are
+treated as being as old as their pack; if they are recent, `gc` copies them
+out as loose files before removing the old pack.
+
+`gc` is safe to interrupt. The new pack is complete and indexed before
+anything is removed, recent unreachable objects are copied out before old
+packs go, and a rerun finishes the job. Leftover `tmp-*` files from an
+interrupted write are removed once they are over an hour old and the prune
+age has passed.
+
+## Revisions
+
+Anywhere a command takes a revision it accepts `HEAD`, a branch, a tag, an id
+or unambiguous prefix of one (four digits or more), `rev~N`, `rev^`, and
+`HEAD@{n}` or `branch@{n}` for the commit that ref pointed at *n* movements
+ago (see `vault reflog`).
+
 ## Plumbing
 
 | command | effect |
