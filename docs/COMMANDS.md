@@ -116,6 +116,41 @@ written.
 
 `vault status -M` shows a staged move as one `R  old -> new` row.
 
+## Working with remotes
+
+A remote is a named URL, `vault://host[:port]/path`, where `path` is a
+repository under the directory a server was started with (default port
+4177). Remote branches are kept locally as `refs/remotes/<remote>/<branch>`
+and can be named like `origin/main`; they are never modified by your own
+commits. The protocol and its safety checks are described in
+[PROTOCOL.md](PROTOCOL.md).
+
+| command | effect |
+| --- | --- |
+| `vault clone [-b branch] [--token T] [-o name] <url> [dir]` | create `dir` (default: the last path component), fetch everything, check out the remote's HEAD branch and make it track `origin/<branch>`. A failed clone removes what it created |
+| `vault remote [-v]` | list remotes (`-v` adds URLs) |
+| `vault remote add <name> <url>` / `remove <name>` / `rename <old> <new>` / `set-url <name> <url>` / `get-url <name>` | manage remotes; `remove` and `rename` also move tracking branches and upstream settings |
+| `vault remote show <name>` | ask the server for its HEAD and branches and say which are tracked, new or stale |
+| `vault fetch [--all] [--prune] [--no-tags] [remote]` | download new objects, update `origin/*` and add missing tags. A local tag that differs from the remote's is kept (with a warning). `--prune` deletes tracking branches the remote no longer has |
+| `vault pull [--ff-only \| --rebase] [remote [branch]]` | `fetch`, then merge (or rebase onto) the upstream. On an unborn branch it simply creates the branch. Stops with a list of conflicted paths like `merge` does |
+| `vault push [-u] [-f \| --force-with-lease] [--tags] [-n] [remote [refspec...]]` | send branches and tags. With no refspec the current branch goes to its upstream (or the same name). `-u` records the upstream, `-n` shows what would happen |
+| `vault push -d <remote> <name>...` | delete branches or tags on the remote |
+| `vault ls-remote <remote\|url> [--token T]` | list the remote's `HEAD` and refs |
+| `vault branch -u <remote>/<branch> [name]` / `--unset-upstream` | set or clear what a branch tracks |
+| `vault branch -r` / `-v` / `-vv` | list tracking branches; list branches with their tip, subject and `[origin/main: ahead 2]` |
+| `vault status` | also says whether the branch is ahead of, behind or diverged from its upstream |
+| `vault serve [--root DIR] [--addr A] [--read-only] [--token T] [--port-file F] [--exit-after N] [--max-connections N] [--quiet]` | serve repositories under `DIR` (default: the current directory). `--addr` takes `host:port` (port `0` picks a free one; the chosen address is printed and written to `--port-file`). The token may also come from `VAULT_SERVE_TOKEN`; clients use `remote.<name>.token` or `VAULT_TOKEN`. `--exit-after N` stops gracefully after `N` connections |
+
+A refspec is `name` (same name locally and remotely), `src:dst`, or `:dst`
+to delete. Pushes are refused when they are not fast-forwards, when the
+remote has commits you have not fetched (`fetch first`), when the remote ref
+changed while you were pushing (`stale info`), and for a branch that is
+checked out on the server unless the server repository has
+`receive.denyCurrentBranch = updateInstead`.
+
+Not implemented: shallow clones (`--depth`), encryption, and fetching a
+single branch.
+
 ## Storage and maintenance
 
 Objects start out loose, one compressed file each. Packs store many objects
