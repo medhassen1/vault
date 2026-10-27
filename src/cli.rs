@@ -6,6 +6,7 @@ use std::path::Path;
 use crate::args::{self, Parsed};
 use crate::branches;
 use crate::cli_ops;
+use crate::cli_remote;
 use crate::cli_store;
 use crate::diffview::{self, Snapshot};
 use crate::error::Error;
@@ -65,6 +66,22 @@ Everyday commands:
   config [key [value]]            read or write configuration (--list)
   reflog [ref] [-n N]             show where HEAD or a branch used to point
   reflog expire [--expire AGE]    drop old reflog entries (default 90.days)
+
+Remotes:
+  clone [-b branch] [--token T] <url> [dir]
+                                  copy a remote repository and check it out
+  remote [-v]                     list remotes
+  remote add <name> <url>         register a remote (vault://host[:port]/path)
+  remote (remove|set-url|get-url) <name> [url]
+  fetch [--prune] [--no-tags] [remote]
+                                  download branches and tags into origin/* refs
+  pull [--ff-only|--rebase] [remote [branch]]
+                                  fetch, then merge or rebase the upstream branch
+  push [-f|--force-with-lease] [-u] [--tags] [-n] [-d] [remote [refspec...]]
+                                  upload branches and tags (refspec: name, src:dst, :dst)
+  ls-remote <remote|url>          list a remote's refs
+  serve [--root DIR] [--addr A] [--read-only] [--token T] [--port-file F] [--exit-after N]
+                                  serve repositories under DIR over TCP
 
 Storage:
   repack [-a] [-d]                pack loose objects (-a: everything; -d: delete the redundant)
@@ -200,6 +217,13 @@ fn dispatch(argv: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
         "merge" => cli_ops::cmd_merge(rest, cwd, out),
         "stash" => cli_ops::cmd_stash(rest, cwd, out),
         "blame" => cli_ops::cmd_blame(rest, cwd, out),
+        "remote" => cli_remote::cmd_remote(rest, cwd, out),
+        "fetch" => cli_remote::cmd_fetch(rest, cwd, out),
+        "clone" => cli_remote::cmd_clone(rest, cwd, out),
+        "push" => cli_remote::cmd_push(rest, cwd, out),
+        "pull" => cli_remote::cmd_pull(rest, cwd, out),
+        "ls-remote" => cli_remote::cmd_ls_remote(rest, cwd, out),
+        "serve" => cli_remote::cmd_serve(rest, cwd, out),
         "rebase" => cli_ops::cmd_rebase(rest, cwd, out),
         "cherry-pick" => cli_ops::cmd_pick(crate::pick::Kind::CherryPick, rest, cwd, out),
         "revert" => cli_ops::cmd_pick(crate::pick::Kind::Revert, rest, cwd, out),

@@ -14,6 +14,7 @@ pub mod blame;
 pub mod branches;
 pub mod cli;
 pub mod cli_ops;
+pub mod cli_remote;
 pub mod cli_store;
 pub mod client;
 pub mod clone;
