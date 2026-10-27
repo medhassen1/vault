@@ -164,6 +164,38 @@ impl Repo {
         Ok(())
     }
 
+    /// Rename a remote, moving its tracking refs and config with it.
+    pub fn remote_rename(&self, old: &str, new: &str) -> Result<()> {
+        check_name(new)?;
+        let r = self.remote_get(old)?;
+        if self.remote_get(new).is_ok() {
+            return Err(Error::invalid(format!("remote {new} already exists")));
+        }
+        let token = self.config_get(&format!("remote.{old}.token"));
+        self.config_set(&format!("remote.{new}.url"), &r.url)?;
+        if let Some(t) = token {
+            self.config_set(&format!("remote.{new}.token"), &t)?;
+        }
+        self.config_unset("", Some(&format!("remote.{old}.")))?;
+        for (name, id) in self.tracking_refs(old)? {
+            self.write_ref(&format!("refs/remotes/{new}/{name}"), &id)?;
+        }
+        let tracking = self.dir.join("refs").join("remotes").join(old);
+        if tracking.is_dir() {
+            std::fs::remove_dir_all(&tracking)?;
+        }
+        let moved: Vec<String> = self
+            .config_list()
+            .into_iter()
+            .filter(|(k, v)| k.starts_with("branch.") && k.ends_with(".remote") && v == old)
+            .map(|(k, _)| k)
+            .collect();
+        for k in moved {
+            self.config_set(&k, new)?;
+        }
+        Ok(())
+    }
+
     /// The token to present to a remote, from its config or the environment.
     pub fn remote_token(&self, name: &str) -> String {
         self.config_get(&format!("remote.{name}.token"))
@@ -244,6 +276,35 @@ mod tests {
         assert!(r.config_get("branch.main.merge").is_none());
         assert!(r.remote_remove("origin").is_err());
         assert_eq!(r.remote_list().len(), 1);
+    }
+
+    #[test]
+    fn renaming_moves_refs_config_and_upstreams() {
+        let r = repo("remote-rename");
+        r.remote_add("origin", "vault://h:1/a").unwrap();
+        r.config_set("remote.origin.token", "tok").unwrap();
+        let id = crate::Id([3; 32]);
+        r.write_ref("refs/remotes/origin/main", &id).unwrap();
+        r.write_ref("refs/remotes/origin/feat/x", &id).unwrap();
+        r.config_set("branch.main.remote", "origin").unwrap();
+        r.config_set("branch.main.merge", "main").unwrap();
+        r.remote_add("other", "vault://h:2/b").unwrap();
+        assert!(r.remote_rename("origin", "other").is_err());
+        assert!(r.remote_rename("missing", "x").is_err());
+        assert!(r.remote_rename("origin", "bad name").is_err());
+        r.remote_rename("origin", "upstream").unwrap();
+        assert!(r.remote_get("origin").is_err());
+        assert_eq!(r.remote_get("upstream").unwrap().url, "vault://h:1/a");
+        assert_eq!(r.remote_token("upstream"), "tok");
+        assert_eq!(
+            r.read_ref("refs/remotes/upstream/feat/x").unwrap(),
+            Some(id)
+        );
+        assert!(!r.dir.join("refs/remotes/origin").exists());
+        assert_eq!(
+            r.config_get("branch.main.remote").as_deref(),
+            Some("upstream")
+        );
     }
 
     #[test]
