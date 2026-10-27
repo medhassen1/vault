@@ -7,7 +7,7 @@ _vault() {
     cmds="init add status commit log diff show cat-file hash-object ls-tree ls-files \
           branch checkout reset tag config rm mv restore clean merge merge-base rebase \
           cherry-pick revert stash blame reflog repack gc prune fsck verify count-objects \
-          verify-pack help version"
+          verify-pack clone remote fetch pull push ls-remote serve help version"
 
     if [[ $COMP_CWORD -eq 1 ]]; then
         COMPREPLY=($(compgen -W "$cmds" -- "$cur"))
@@ -33,6 +33,13 @@ _vault() {
             count-objects) COMPREPLY=($(compgen -W "-v" -- "$cur")); return ;;
             verify-pack) COMPREPLY=($(compgen -W "-v" -- "$cur")); return ;;
             reflog) COMPREPLY=($(compgen -W "show expire -n --expire" -- "$cur")); return ;;
+            clone) COMPREPLY=($(compgen -W "-b --branch --token -o --origin" -- "$cur")); return ;;
+            fetch) COMPREPLY=($(compgen -W "--all --prune --no-tags" -- "$cur")); return ;;
+            pull) COMPREPLY=($(compgen -W "--ff-only --rebase --prune --no-tags" -- "$cur")); return ;;
+            push) COMPREPLY=($(compgen -W "-u --set-upstream -f --force --force-with-lease --tags -n --dry-run -d --delete" -- "$cur")); return ;;
+            serve) COMPREPLY=($(compgen -W "--root --addr --read-only --token --port-file --exit-after --max-connections --quiet" -- "$cur")); return ;;
+            remote) COMPREPLY=($(compgen -W "-v" -- "$cur")); return ;;
+            branch) COMPREPLY=($(compgen -W "-d -D -u --unset-upstream -r -v -vv --merged --no-merged" -- "$cur")); return ;;
         esac
     fi
 
