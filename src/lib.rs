@@ -27,6 +27,7 @@ pub mod diffview;
 pub mod error;
 pub mod expiry;
 pub mod fault;
+pub mod fetch;
 pub mod fileops;
 pub mod frame;
 pub mod fsck;
