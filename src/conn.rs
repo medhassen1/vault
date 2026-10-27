@@ -23,7 +23,10 @@ pub struct Conn<S: Read + Write> {
 
 impl<S: Read + Write> Conn<S> {
     pub fn new(stream: S) -> Conn<S> {
-        Conn { stream, max_frame: MAX_FRAME }
+        Conn {
+            stream,
+            max_frame: MAX_FRAME,
+        }
     }
 
     pub fn into_inner(self) -> S {
@@ -39,7 +42,10 @@ impl<S: Read + Write> Conn<S> {
     }
 
     pub fn send_error(&mut self, code: ErrorCode, message: &str) -> Result<()> {
-        self.send(&Message::Error { code, message: message.to_string() })
+        self.send(&Message::Error {
+            code,
+            message: message.to_string(),
+        })
     }
 
     /// The next message, or `None` if the peer closed the connection
@@ -52,7 +58,8 @@ impl<S: Read + Write> Conn<S> {
     }
 
     pub fn recv(&mut self) -> Result<Message> {
-        self.recv_opt()?.ok_or_else(|| Error::protocol("the connection closed unexpectedly"))
+        self.recv_opt()?
+            .ok_or_else(|| Error::protocol("the connection closed unexpectedly"))
     }
 
     /// Like `recv`, but a peer-reported error becomes an `Err`.
@@ -70,7 +77,10 @@ impl<S: Read + Write> Conn<S> {
             sha.update(chunk);
             frame::write_frame(&mut self.stream, T_PACK_DATA, chunk)?;
         }
-        self.send(&Message::PackEnd { objects: built.objects, sha256: Id(sha.finish()) })
+        self.send(&Message::PackEnd {
+            objects: built.objects,
+            sha256: Id(sha.finish()),
+        })
     }
 
     /// Receive `PackData` frames up to `PackEnd`, checking the digest.
@@ -81,7 +91,9 @@ impl<S: Read + Write> Conn<S> {
             match self.recv_reply()? {
                 Message::PackData(chunk) => {
                     if data.len() + chunk.len() > max_total {
-                        return Err(Error::protocol(format!("pack exceeds the {max_total} byte limit")));
+                        return Err(Error::protocol(format!(
+                            "pack exceeds the {max_total} byte limit"
+                        )));
                     }
                     sha.update(&chunk);
                     data.extend_from_slice(&chunk);
@@ -93,7 +105,10 @@ impl<S: Read + Write> Conn<S> {
                     return Ok((data, objects));
                 }
                 other => {
-                    return Err(Error::protocol(format!("unexpected message {} inside a pack", other.type_code())));
+                    return Err(Error::protocol(format!(
+                        "unexpected message {} inside a pack",
+                        other.type_code()
+                    )));
                 }
             }
         }
@@ -125,7 +140,10 @@ pub(crate) mod testing {
 
     impl MemStream {
         pub fn new(input: Vec<u8>) -> MemStream {
-            MemStream { input: Cursor::new(input), output: Vec::new() }
+            MemStream {
+                input: Cursor::new(input),
+                output: Vec::new(),
+            }
         }
     }
 
@@ -152,7 +170,11 @@ mod tests {
     use super::*;
 
     fn built(n: usize) -> Built {
-        Built { bytes: (0..n).map(|i| (i % 251) as u8).collect(), objects: 3, deltas: 0 }
+        Built {
+            bytes: (0..n).map(|i| (i % 251) as u8).collect(),
+            objects: 3,
+            deltas: 0,
+        }
     }
 
     #[test]
@@ -174,7 +196,9 @@ mod tests {
         let mut out = Conn::new(MemStream::new(vec![]));
         out.send_pack(&b).unwrap();
         let wire = out.into_inner().output;
-        let (data, objects) = Conn::new(MemStream::new(wire)).recv_pack(MAX_PACK_BYTES).unwrap();
+        let (data, objects) = Conn::new(MemStream::new(wire))
+            .recv_pack(MAX_PACK_BYTES)
+            .unwrap();
         assert_eq!(data, b.bytes);
         assert_eq!(objects, 3);
     }
@@ -184,7 +208,9 @@ mod tests {
         let b = built(0);
         let mut out = Conn::new(MemStream::new(vec![]));
         out.send_pack(&b).unwrap();
-        let (data, _) = Conn::new(MemStream::new(out.into_inner().output)).recv_pack(10).unwrap();
+        let (data, _) = Conn::new(MemStream::new(out.into_inner().output))
+            .recv_pack(10)
+            .unwrap();
         assert!(data.is_empty());
     }
 
@@ -195,7 +221,12 @@ mod tests {
         out.send_pack(&b).unwrap();
         let wire = out.into_inner().output;
         for cut in [0, 1, 10, wire.len() / 2, wire.len() - 1] {
-            assert!(Conn::new(MemStream::new(wire[..cut].to_vec())).recv_pack(MAX_PACK_BYTES).is_err(), "cut {cut}");
+            assert!(
+                Conn::new(MemStream::new(wire[..cut].to_vec()))
+                    .recv_pack(MAX_PACK_BYTES)
+                    .is_err(),
+                "cut {cut}"
+            );
         }
         // Replace the digest frame's content while keeping a valid frame.
         let mut fake = Conn::new(MemStream::new(vec![]));
@@ -204,10 +235,20 @@ mod tests {
         fake.send_pack(&forged).unwrap();
         let wire2 = fake.into_inner().output;
         // data frame of the forged pack with the PackEnd of the genuine one
-        let end_len = frame::encode(8, &Message::PackEnd { objects: 3, sha256: Id([0; 32]) }.encode()).len();
+        let end_len = frame::encode(
+            8,
+            &Message::PackEnd {
+                objects: 3,
+                sha256: Id([0; 32]),
+            }
+            .encode(),
+        )
+        .len();
         let mut mixed = wire2[..wire2.len() - end_len].to_vec();
         mixed.extend_from_slice(&wire[wire.len() - end_len..]);
-        let err = Conn::new(MemStream::new(mixed)).recv_pack(MAX_PACK_BYTES).unwrap_err();
+        let err = Conn::new(MemStream::new(mixed))
+            .recv_pack(MAX_PACK_BYTES)
+            .unwrap_err();
         assert!(err.to_string().contains("digest"), "{err}");
     }
 
@@ -216,10 +257,17 @@ mod tests {
         let b = built(5000);
         let mut out = Conn::new(MemStream::new(vec![]));
         out.send_pack(&b).unwrap();
-        assert!(Conn::new(MemStream::new(out.into_inner().output)).recv_pack(100).is_err());
+        assert!(Conn::new(MemStream::new(out.into_inner().output))
+            .recv_pack(100)
+            .is_err());
         let mut e = Conn::new(MemStream::new(vec![]));
         e.send_error(ErrorCode::ReadOnly, "go away").unwrap();
-        let err = Conn::new(MemStream::new(e.into_inner().output)).recv_reply().unwrap_err();
-        assert!(err.to_string().contains("read-only") && err.to_string().contains("go away"), "{err}");
+        let err = Conn::new(MemStream::new(e.into_inner().output))
+            .recv_reply()
+            .unwrap_err();
+        assert!(
+            err.to_string().contains("read-only") && err.to_string().contains("go away"),
+            "{err}"
+        );
     }
 }

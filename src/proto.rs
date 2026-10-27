@@ -85,16 +85,39 @@ pub struct UpdateResult {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Message {
-    Hello { version: u32, repo: String, token: String },
-    HelloOk { version: u32, writable: bool },
-    Error { code: ErrorCode, message: String },
+    Hello {
+        version: u32,
+        repo: String,
+        token: String,
+    },
+    HelloOk {
+        version: u32,
+        writable: bool,
+    },
+    Error {
+        code: ErrorCode,
+        message: String,
+    },
     ListRefs,
-    Refs { head: Option<String>, refs: Vec<(String, Id)> },
-    Fetch { wants: Vec<Id>, haves: Vec<Id> },
+    Refs {
+        head: Option<String>,
+        refs: Vec<(String, Id)>,
+    },
+    Fetch {
+        wants: Vec<Id>,
+        haves: Vec<Id>,
+    },
     PackData(Vec<u8>),
-    PackEnd { objects: u32, sha256: Id },
-    Push { updates: Vec<Update> },
-    PushResult { results: Vec<UpdateResult> },
+    PackEnd {
+        objects: u32,
+        sha256: Id,
+    },
+    Push {
+        updates: Vec<Update>,
+    },
+    PushResult {
+        results: Vec<UpdateResult>,
+    },
     Bye,
 }
 
@@ -118,7 +141,11 @@ impl Message {
     pub fn encode(&self) -> Vec<u8> {
         let mut w = Writer::new();
         match self {
-            Message::Hello { version, repo, token } => {
+            Message::Hello {
+                version,
+                repo,
+                token,
+            } => {
                 w.u32(*version).str(repo).str(token);
             }
             Message::HelloOk { version, writable } => {
@@ -186,8 +213,14 @@ impl Message {
                 repo: r.str()?.to_string(),
                 token: r.str()?.to_string(),
             },
-            T_HELLO_OK => Message::HelloOk { version: r.u32()?, writable: flag(r.u8()?)? },
-            T_ERROR => Message::Error { code: ErrorCode::from_u8(r.u8()?), message: r.str()?.to_string() },
+            T_HELLO_OK => Message::HelloOk {
+                version: r.u32()?,
+                writable: flag(r.u8()?)?,
+            },
+            T_ERROR => Message::Error {
+                code: ErrorCode::from_u8(r.u8()?),
+                message: r.str()?.to_string(),
+            },
             T_LIST_REFS => Message::ListRefs,
             T_BYE => Message::Bye,
             T_REFS => {
@@ -216,7 +249,10 @@ impl Message {
                 }
                 Message::Fetch { wants, haves }
             }
-            T_PACK_END => Message::PackEnd { objects: r.u32()?, sha256: r.id()? },
+            T_PACK_END => Message::PackEnd {
+                objects: r.u32()?,
+                sha256: r.id()?,
+            },
             T_PUSH => {
                 let n = list_len(&mut r, 4 + 1 + 1 + 2)?;
                 let mut updates = Vec::with_capacity(n);
@@ -278,25 +314,68 @@ mod tests {
 
     fn samples() -> Vec<Message> {
         vec![
-            Message::Hello { version: VERSION, repo: "team/app".into(), token: "s3cret".into() },
-            Message::HelloOk { version: 1, writable: true },
-            Message::Error { code: ErrorCode::ReadOnly, message: "no pushing".into() },
+            Message::Hello {
+                version: VERSION,
+                repo: "team/app".into(),
+                token: "s3cret".into(),
+            },
+            Message::HelloOk {
+                version: 1,
+                writable: true,
+            },
+            Message::Error {
+                code: ErrorCode::ReadOnly,
+                message: "no pushing".into(),
+            },
             Message::ListRefs,
-            Message::Refs { head: Some("main".into()), refs: vec![("refs/heads/main".into(), id(1)), ("refs/tags/v1".into(), id(2))] },
-            Message::Refs { head: None, refs: vec![] },
-            Message::Fetch { wants: vec![id(1), id(2)], haves: vec![id(3)] },
+            Message::Refs {
+                head: Some("main".into()),
+                refs: vec![
+                    ("refs/heads/main".into(), id(1)),
+                    ("refs/tags/v1".into(), id(2)),
+                ],
+            },
+            Message::Refs {
+                head: None,
+                refs: vec![],
+            },
+            Message::Fetch {
+                wants: vec![id(1), id(2)],
+                haves: vec![id(3)],
+            },
             Message::PackData(vec![1, 2, 3, 4]),
-            Message::PackEnd { objects: 17, sha256: id(9) },
+            Message::PackEnd {
+                objects: 17,
+                sha256: id(9),
+            },
             Message::Push {
                 updates: vec![
-                    Update { name: "refs/heads/main".into(), old: Some(id(1)), new: Some(id(2)), force: false, check_old: true },
-                    Update { name: "refs/heads/gone".into(), old: None, new: None, force: true, check_old: false },
+                    Update {
+                        name: "refs/heads/main".into(),
+                        old: Some(id(1)),
+                        new: Some(id(2)),
+                        force: false,
+                        check_old: true,
+                    },
+                    Update {
+                        name: "refs/heads/gone".into(),
+                        old: None,
+                        new: None,
+                        force: true,
+                        check_old: false,
+                    },
                 ],
             },
             Message::PushResult {
                 results: vec![
-                    UpdateResult { name: "refs/heads/main".into(), error: None },
-                    UpdateResult { name: "refs/heads/x".into(), error: Some("rejected".into()) },
+                    UpdateResult {
+                        name: "refs/heads/main".into(),
+                        error: None,
+                    },
+                    UpdateResult {
+                        name: "refs/heads/x".into(),
+                        error: Some("rejected".into()),
+                    },
                 ],
             },
             Message::Bye,
@@ -319,7 +398,11 @@ mod tests {
                 let _ = Message::decode(m.type_code(), &bytes[..cut]);
             }
         }
-        let bytes = Message::Fetch { wants: vec![id(1)], haves: vec![] }.encode();
+        let bytes = Message::Fetch {
+            wants: vec![id(1)],
+            haves: vec![],
+        }
+        .encode();
         assert!(Message::decode(T_FETCH, &bytes[..bytes.len() - 1]).is_err());
     }
 

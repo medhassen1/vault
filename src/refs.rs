@@ -280,7 +280,11 @@ impl Repo {
         if let Some(id) = self.read_ref(&format!("refs/tags/{base}")).ok().flatten() {
             return Ok(id);
         }
-        if let Some(id) = self.read_ref(&format!("refs/remotes/{base}")).ok().flatten() {
+        if let Some(id) = self
+            .read_ref(&format!("refs/remotes/{base}"))
+            .ok()
+            .flatten()
+        {
             return Ok(id);
         }
         if base.len() == 64 {
@@ -399,7 +403,10 @@ mod remote_ref_tests {
         r.write_ref("refs/remotes/other/main", &b).unwrap();
         assert_eq!(r.remote_refs().unwrap().len(), 3);
         let t = r.tracking_refs("origin").unwrap();
-        assert_eq!(t, vec![("feature/x".to_string(), b), ("main".to_string(), a)]);
+        assert_eq!(
+            t,
+            vec![("feature/x".to_string(), b), ("main".to_string(), a)]
+        );
         assert_eq!(r.resolve("origin/main").unwrap(), a);
         assert_eq!(r.resolve("origin/feature/x").unwrap(), b);
         assert!(r.resolve("origin/nope").is_err());

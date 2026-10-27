@@ -247,12 +247,8 @@ mod tests {
             up("refs/tags/v1", Some(c1), Some(c2)),
         ];
         let res = receive_push(&s, &updates, &objs).unwrap();
-        for i in 0..4 {
-            assert!(
-                res[i].error.is_some(),
-                "update {i} should fail: {:?}",
-                res[i]
-            );
+        for (i, r) in res.iter().take(4).enumerate() {
+            assert!(r.error.is_some(), "update {i} should fail: {r:?}");
         }
         assert_eq!(res[4].error, None);
         assert!(err_of(&res[5]).contains("already exists"), "{:?}", res[5]);

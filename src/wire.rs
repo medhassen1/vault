@@ -125,13 +125,16 @@ impl<'a> Reader<'a> {
     pub fn blob(&mut self, max: usize) -> Result<&'a [u8]> {
         let n = self.u64()?;
         if n > max as u64 {
-            return Err(Error::protocol(format!("blob of {n} bytes exceeds the {max} byte limit")));
+            return Err(Error::protocol(format!(
+                "blob of {n} bytes exceeds the {max} byte limit"
+            )));
         }
         self.take(n as usize, "a blob")
     }
 
     pub fn str(&mut self) -> Result<&'a str> {
-        std::str::from_utf8(self.bytes()?).map_err(|_| Error::protocol("a string is not valid UTF-8"))
+        std::str::from_utf8(self.bytes()?)
+            .map_err(|_| Error::protocol("a string is not valid UTF-8"))
     }
 
     pub fn id(&mut self) -> Result<Id> {
@@ -151,14 +154,19 @@ impl<'a> Reader<'a> {
     pub fn count(&mut self, min_item_len: usize) -> Result<usize> {
         let n = self.u32()? as usize;
         if min_item_len > 0 && n > self.remaining() / min_item_len {
-            return Err(Error::protocol(format!("list of {n} items does not fit in the message")));
+            return Err(Error::protocol(format!(
+                "list of {n} items does not fit in the message"
+            )));
         }
         Ok(n)
     }
 
     pub fn finish(self) -> Result<()> {
         if self.remaining() != 0 {
-            return Err(Error::protocol(format!("{} unexpected trailing bytes", self.remaining())));
+            return Err(Error::protocol(format!(
+                "{} unexpected trailing bytes",
+                self.remaining()
+            )));
         }
         Ok(())
     }
@@ -172,7 +180,11 @@ mod tests {
     fn round_trips_every_field_type() {
         let id = Id([7; 32]);
         let mut w = Writer::new();
-        w.u8(9).u32(0xdead_beef).u64(u64::MAX - 3).str("héllo").bytes(&[1, 2, 3]);
+        w.u8(9)
+            .u32(0xdead_beef)
+            .u64(u64::MAX - 3)
+            .str("héllo")
+            .bytes(&[1, 2, 3]);
         w.id(&id).opt_id(Some(&id)).opt_id(None);
         let data = w.finish();
         let mut r = Reader::new(&data);
@@ -205,11 +217,17 @@ mod tests {
         let mut w = Writer::new();
         w.u32(u32::MAX);
         let data = w.finish();
-        assert!(matches!(Reader::new(&data).bytes(), Err(Error::Protocol(_))));
+        assert!(matches!(
+            Reader::new(&data).bytes(),
+            Err(Error::Protocol(_))
+        ));
         let mut w = Writer::new();
         w.u32(1000);
         let data = w.finish();
-        assert!(matches!(Reader::new(&data).count(32), Err(Error::Protocol(_))));
+        assert!(matches!(
+            Reader::new(&data).count(32),
+            Err(Error::Protocol(_))
+        ));
         let mut w = Writer::new();
         w.u32(10).u8(1);
         let data = w.finish();

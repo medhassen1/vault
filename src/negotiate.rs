@@ -82,11 +82,18 @@ fn walk_tree(
 /// `haves` the sender does not hold itself are ignored; `wants` it does not
 /// hold are an error.
 pub fn select(store: &Store, wants: &[Id], haves: &[Id]) -> Result<Selection> {
-    let known: Vec<Id> = haves.iter().copied().filter(|h| store.contains(h)).collect();
+    let known: Vec<Id> = haves
+        .iter()
+        .copied()
+        .filter(|h| store.contains(h))
+        .collect();
     let have_closure = commit_closure(store, &known)?;
     for w in wants {
         if !store.contains(w) {
-            return Err(Error::not_found(format!("object {} is not in this repository", w.short(12))));
+            return Err(Error::not_found(format!(
+                "object {} is not in this repository",
+                w.short(12)
+            )));
         }
     }
 
@@ -169,9 +176,16 @@ mod tests {
         let b = commit_file(&r, "a.txt", "one\ntwo\n", "second");
         let sel = select(&r.store, &[b], &[a]).unwrap();
         assert_eq!(sel.commits, vec![b]);
-        let blobs: Vec<_> = sel.objects.iter().filter(|(_, k)| *k == Kind::Blob).collect();
+        let blobs: Vec<_> = sel
+            .objects
+            .iter()
+            .filter(|(_, k)| *k == Kind::Blob)
+            .collect();
         assert_eq!(blobs.len(), 1);
-        assert_eq!(sel.names.get(&blobs[0].0).map(String::as_str), Some("a.txt"));
+        assert_eq!(
+            sel.names.get(&blobs[0].0).map(String::as_str),
+            Some("a.txt")
+        );
         assert!(sel.base_by_name.contains_key("a.txt"));
     }
 

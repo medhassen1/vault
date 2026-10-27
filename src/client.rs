@@ -28,11 +28,15 @@ impl RemoteRefs {
     }
 
     pub fn branches(&self) -> impl Iterator<Item = (&str, Id)> {
-        self.refs.iter().filter_map(|(n, id)| n.strip_prefix("refs/heads/").map(|b| (b, *id)))
+        self.refs
+            .iter()
+            .filter_map(|(n, id)| n.strip_prefix("refs/heads/").map(|b| (b, *id)))
     }
 
     pub fn tags(&self) -> impl Iterator<Item = (&str, Id)> {
-        self.refs.iter().filter_map(|(n, id)| n.strip_prefix("refs/tags/").map(|t| (t, *id)))
+        self.refs
+            .iter()
+            .filter_map(|(n, id)| n.strip_prefix("refs/tags/").map(|t| (t, *id)))
     }
 }
 
@@ -75,15 +79,25 @@ impl<S: Read + Write> Client<S> {
     /// Run the `Hello` exchange over an already connected stream.
     pub fn handshake(stream: S, repo: &str, token: &str) -> Result<Client<S>> {
         let mut conn = Conn::new(stream);
-        conn.send(&Message::Hello { version: VERSION, repo: repo.to_string(), token: token.to_string() })?;
+        conn.send(&Message::Hello {
+            version: VERSION,
+            repo: repo.to_string(),
+            token: token.to_string(),
+        })?;
         match conn.recv_reply()? {
-            Message::HelloOk { version, writable } if version == VERSION => {
-                Ok(Client { conn, writable, limits: Limits::default(), max_pack_bytes: MAX_PACK_BYTES })
-            }
-            Message::HelloOk { version, .. } => {
-                Err(Error::protocol(format!("server speaks protocol version {version}, this client speaks {VERSION}")))
-            }
-            other => Err(Error::protocol(format!("unexpected reply {} to Hello", other.type_code()))),
+            Message::HelloOk { version, writable } if version == VERSION => Ok(Client {
+                conn,
+                writable,
+                limits: Limits::default(),
+                max_pack_bytes: MAX_PACK_BYTES,
+            }),
+            Message::HelloOk { version, .. } => Err(Error::protocol(format!(
+                "server speaks protocol version {version}, this client speaks {VERSION}"
+            ))),
+            other => Err(Error::protocol(format!(
+                "unexpected reply {} to Hello",
+                other.type_code()
+            ))),
         }
     }
 
@@ -91,14 +105,20 @@ impl<S: Read + Write> Client<S> {
         self.conn.send(&Message::ListRefs)?;
         match self.conn.recv_reply()? {
             Message::Refs { head, refs } => Ok(RemoteRefs { head, refs }),
-            other => Err(Error::protocol(format!("unexpected reply {} to ListRefs", other.type_code()))),
+            other => Err(Error::protocol(format!(
+                "unexpected reply {} to ListRefs",
+                other.type_code()
+            ))),
         }
     }
 
     /// Ask for everything behind `wants` that is not behind `haves`. The
     /// objects are verified and checked for completeness but not stored.
     pub fn fetch(&mut self, store: &Store, wants: &[Id], haves: &[Id]) -> Result<Vec<Unpacked>> {
-        self.conn.send(&Message::Fetch { wants: wants.to_vec(), haves: haves.to_vec() })?;
+        self.conn.send(&Message::Fetch {
+            wants: wants.to_vec(),
+            haves: haves.to_vec(),
+        })?;
         let (data, count) = self.conn.recv_pack(self.max_pack_bytes)?;
         let objects = thinpack::parse(store, &data, count, &self.limits)?;
         thinpack::check_closed(store, &objects)?;
@@ -107,19 +127,31 @@ impl<S: Read + Write> Client<S> {
 
     /// Send the objects behind the new values of `updates` (minus what the
     /// server already has, given its tips in `remote_tips`) and apply them.
-    pub fn push(&mut self, store: &Store, updates: &[Update], remote_tips: &[Id]) -> Result<Vec<UpdateResult>> {
+    pub fn push(
+        &mut self,
+        store: &Store,
+        updates: &[Update],
+        remote_tips: &[Id],
+    ) -> Result<Vec<UpdateResult>> {
         if !self.writable {
             return Err(Error::invalid("remote is read-only"));
         }
         let wants: Vec<Id> = updates.iter().filter_map(|u| u.new).collect();
         let selection = negotiate::select(store, &wants, remote_tips)?;
         let built = thinpack::build(store, &selection)?;
-        self.conn.send(&Message::Push { updates: updates.to_vec() })?;
+        self.conn.send(&Message::Push {
+            updates: updates.to_vec(),
+        })?;
         self.conn.send_pack(&built)?;
         match self.conn.recv_reply()? {
             Message::PushResult { results } if results.len() == updates.len() => Ok(results),
-            Message::PushResult { .. } => Err(Error::protocol("the server answered for a different number of refs")),
-            other => Err(Error::protocol(format!("unexpected reply {} to Push", other.type_code()))),
+            Message::PushResult { .. } => Err(Error::protocol(
+                "the server answered for a different number of refs",
+            )),
+            other => Err(Error::protocol(format!(
+                "unexpected reply {} to Push",
+                other.type_code()
+            ))),
         }
     }
 

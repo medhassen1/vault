@@ -84,7 +84,9 @@ mod tests {
         let d = temp_dir("lockfile-wait");
         let first = LockFile::acquire(&d, "z.lock", Duration::from_millis(0)).unwrap();
         let d2 = d.clone();
-        let t = std::thread::spawn(move || LockFile::acquire(&d2, "z.lock", Duration::from_secs(5)).is_ok());
+        let t = std::thread::spawn(move || {
+            LockFile::acquire(&d2, "z.lock", Duration::from_secs(5)).is_ok()
+        });
         sleep(Duration::from_millis(50));
         drop(first);
         assert!(t.join().unwrap());
@@ -95,7 +97,10 @@ mod tests {
         let d = temp_dir("lockfile-stale");
         fs::write(d.join("s.lock"), "999999\n").unwrap();
         let old = SystemTime::now() - STALE_AFTER - Duration::from_secs(5);
-        let f = OpenOptions::new().write(true).open(d.join("s.lock")).unwrap();
+        let f = OpenOptions::new()
+            .write(true)
+            .open(d.join("s.lock"))
+            .unwrap();
         f.set_modified(old).unwrap();
         drop(f);
         assert!(LockFile::acquire(&d, "s.lock", Duration::from_millis(0)).is_ok());

@@ -22,9 +22,11 @@ pub struct Url {
 
 impl Url {
     pub fn parse(text: &str) -> Result<Url> {
-        let rest = text
-            .strip_prefix(SCHEME)
-            .ok_or_else(|| Error::invalid(format!("unsupported remote url {text:?}; expected vault://host[:port]/path")))?;
+        let rest = text.strip_prefix(SCHEME).ok_or_else(|| {
+            Error::invalid(format!(
+                "unsupported remote url {text:?}; expected vault://host[:port]/path"
+            ))
+        })?;
         let (authority, path) = match rest.split_once('/') {
             Some((a, p)) => (a, p),
             None => (rest, ""),
@@ -34,20 +36,31 @@ impl Url {
         }
         let (host, port) = match authority.rsplit_once(':') {
             Some((h, p)) if !h.ends_with(']') || h.starts_with('[') => {
-                let port: u16 = p
-                    .parse()
-                    .map_err(|_| Error::invalid(format!("bad port {p:?} in remote url {text:?}")))?;
+                let port: u16 = p.parse().map_err(|_| {
+                    Error::invalid(format!("bad port {p:?} in remote url {text:?}"))
+                })?;
                 (h.to_string(), port)
             }
             _ => (authority.to_string(), DEFAULT_PORT),
         };
-        let host = host.trim_start_matches('[').trim_end_matches(']').to_string();
+        let host = host
+            .trim_start_matches('[')
+            .trim_end_matches(']')
+            .to_string();
         if host.is_empty() || host.contains(char::is_whitespace) {
-            return Err(Error::invalid(format!("remote url {text:?} has an invalid host")));
+            return Err(Error::invalid(format!(
+                "remote url {text:?} has an invalid host"
+            )));
         }
         let path = path.trim_matches('/').to_string();
-        if path.split('/').any(|c| c == ".." || c == "." && !path.is_empty()) || path.contains('\0') {
-            return Err(Error::invalid(format!("remote url {text:?} has an invalid path")));
+        if path
+            .split('/')
+            .any(|c| c == ".." || c == "." && !path.is_empty())
+            || path.contains('\0')
+        {
+            return Err(Error::invalid(format!(
+                "remote url {text:?} has an invalid path"
+            )));
         }
         Ok(Url { host, port, path })
     }
@@ -78,12 +91,16 @@ pub struct Remote {
 pub fn check_name(name: &str) -> Result<()> {
     let ok = !name.is_empty()
         && name.len() <= 64
-        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
         && !name.starts_with('-');
     if ok {
         Ok(())
     } else {
-        Err(Error::invalid(format!("invalid remote name {name:?}: use letters, digits, - and _")))
+        Err(Error::invalid(format!(
+            "invalid remote name {name:?}: use letters, digits, - and _"
+        )))
     }
 }
 
@@ -101,7 +118,10 @@ impl Repo {
         let url = self
             .config_get(&format!("remote.{name}.url"))
             .ok_or_else(|| Error::not_found(format!("remote {name}")))?;
-        Ok(Remote { name: name.to_string(), url })
+        Ok(Remote {
+            name: name.to_string(),
+            url,
+        })
     }
 
     pub fn remote_list(&self) -> Vec<Remote> {
@@ -110,7 +130,10 @@ impl Repo {
             .into_iter()
             .filter_map(|(k, v)| {
                 let name = k.strip_prefix("remote.")?.strip_suffix(".url")?;
-                Some(Remote { name: name.to_string(), url: v })
+                Some(Remote {
+                    name: name.to_string(),
+                    url: v,
+                })
             })
             .collect();
         out.sort_by(|a, b| a.name.cmp(&b.name));
@@ -157,19 +180,35 @@ mod tests {
     #[test]
     fn urls_parse_with_defaults_and_paths() {
         let u = Url::parse("vault://example.com:9000/team/app").unwrap();
-        assert_eq!((u.host.as_str(), u.port, u.path.as_str()), ("example.com", 9000, "team/app"));
+        assert_eq!(
+            (u.host.as_str(), u.port, u.path.as_str()),
+            ("example.com", 9000, "team/app")
+        );
         let u = Url::parse("vault://localhost/").unwrap();
         assert_eq!((u.port, u.path.as_str()), (DEFAULT_PORT, ""));
         let u = Url::parse("vault://[::1]:80/r").unwrap();
         assert_eq!((u.host.as_str(), u.port), ("::1", 80));
         assert_eq!(u.address(), "[::1]:80");
         assert_eq!(Url::parse("vault://h:1/a/b/").unwrap().path, "a/b");
-        assert_eq!(Url::parse("vault://h:1/a").unwrap().to_string(), "vault://h:1/a");
+        assert_eq!(
+            Url::parse("vault://h:1/a").unwrap().to_string(),
+            "vault://h:1/a"
+        );
     }
 
     #[test]
     fn bad_urls_are_rejected() {
-        for bad in ["http://x/y", "vault://", "vault:///path", "vault://h:99999/x", "vault://h:1/../etc", "vault://h:1/a/./b", "vault://h h:1/x", "plain/path", ""] {
+        for bad in [
+            "http://x/y",
+            "vault://",
+            "vault:///path",
+            "vault://h:99999/x",
+            "vault://h:1/../etc",
+            "vault://h:1/a/./b",
+            "vault://h h:1/x",
+            "plain/path",
+            "",
+        ] {
             assert!(Url::parse(bad).is_err(), "{bad:?} was accepted");
         }
     }

@@ -43,7 +43,10 @@ pub struct Limits {
 
 impl Default for Limits {
     fn default() -> Self {
-        Limits { max_objects: 5_000_000, max_object_bytes: MAX_OBJECT }
+        Limits {
+            max_objects: 5_000_000,
+            max_object_bytes: MAX_OBJECT,
+        }
     }
 }
 
@@ -105,7 +108,11 @@ pub fn build(store: &Store, sel: &Selection) -> Result<Built> {
         w.u64(body.len() as u64).blob(&payload);
         out.extend_from_slice(&std::mem::take(&mut w).finish());
     }
-    Ok(Built { bytes: out, objects: all.len() as u32, deltas })
+    Ok(Built {
+        bytes: out,
+        objects: all.len() as u32,
+        deltas,
+    })
 }
 
 /// An object recovered from a pack, verified but not yet stored.
@@ -125,10 +132,14 @@ pub fn parse(store: &Store, data: &[u8], expected: u32, limits: &Limits) -> Resu
     let mut r = Reader::new(&data[4..]);
     let count = r.u32()?;
     if count != expected {
-        return Err(Error::protocol(format!("pack announces {count} objects but {expected} were declared")));
+        return Err(Error::protocol(format!(
+            "pack announces {count} objects but {expected} were declared"
+        )));
     }
     if count > limits.max_objects {
-        return Err(Error::protocol(format!("pack of {count} objects exceeds the limit")));
+        return Err(Error::protocol(format!(
+            "pack of {count} objects exceeds the limit"
+        )));
     }
     let mut out: Vec<Unpacked> = Vec::new();
     let mut index: HashMap<Id, usize> = HashMap::new();
@@ -142,28 +153,39 @@ pub fn parse(store: &Store, data: &[u8], expected: u32, limits: &Limits) -> Resu
         let base = if flags == 1 { Some(r.id()?) } else { None };
         let raw_len = r.u64()?;
         if raw_len > limits.max_object_bytes {
-            return Err(Error::protocol(format!("object of {raw_len} bytes exceeds the limit")));
+            return Err(Error::protocol(format!(
+                "object of {raw_len} bytes exceeds the limit"
+            )));
         }
         let payload = r.blob(limits.max_object_bytes as usize)?;
-        let inflated = compress::decompress(payload).map_err(|e| Error::protocol(format!("bad entry data: {e}")))?;
+        let inflated = compress::decompress(payload)
+            .map_err(|e| Error::protocol(format!("bad entry data: {e}")))?;
         let body = match base {
             None => inflated,
             Some(b) => {
                 let base_body = match index.get(&b) {
                     Some(&i) if out[i].kind == kind => out[i].body.clone(),
                     Some(_) => return Err(Error::protocol("delta base has a different kind")),
-                    None => store
-                        .read_kind(&b, kind)
-                        .map_err(|_| Error::protocol(format!("delta base {} is unknown", b.short(12))))?,
+                    None => store.read_kind(&b, kind).map_err(|_| {
+                        Error::protocol(format!("delta base {} is unknown", b.short(12)))
+                    })?,
                 };
-                delta::apply(&base_body, &inflated).map_err(|e| Error::protocol(format!("bad delta: {e}")))?
+                delta::apply(&base_body, &inflated)
+                    .map_err(|e| Error::protocol(format!("bad delta: {e}")))?
             }
         };
         if body.len() as u64 != raw_len {
-            return Err(Error::protocol(format!("object {} has {} bytes, expected {raw_len}", id.short(12), body.len())));
+            return Err(Error::protocol(format!(
+                "object {} has {} bytes, expected {raw_len}",
+                id.short(12),
+                body.len()
+            )));
         }
         if object::hash(kind, &body) != id {
-            return Err(Error::protocol(format!("object {} does not match its id", id.short(12))));
+            return Err(Error::protocol(format!(
+                "object {} does not match its id",
+                id.short(12)
+            )));
         }
         if index.contains_key(&id) {
             continue;
@@ -183,21 +205,32 @@ pub fn check_closed(store: &Store, received: &[Unpacked]) -> Result<()> {
     for u in received {
         match u.kind {
             Kind::Commit => {
-                let c = Commit::decode(&u.body).map_err(|e| Error::protocol(format!("bad commit: {e}")))?;
+                let c = Commit::decode(&u.body)
+                    .map_err(|e| Error::protocol(format!("bad commit: {e}")))?;
                 if !present(&c.tree) {
-                    return Err(Error::protocol(format!("commit {} is missing its tree", u.id.short(12))));
+                    return Err(Error::protocol(format!(
+                        "commit {} is missing its tree",
+                        u.id.short(12)
+                    )));
                 }
                 for p in &c.parents {
                     if !present(p) {
-                        return Err(Error::protocol(format!("commit {} is missing a parent", u.id.short(12))));
+                        return Err(Error::protocol(format!(
+                            "commit {} is missing a parent",
+                            u.id.short(12)
+                        )));
                     }
                 }
             }
             Kind::Tree => {
-                let entries = crate::tree::decode(&u.body).map_err(|e| Error::protocol(format!("bad tree: {e}")))?;
+                let entries = crate::tree::decode(&u.body)
+                    .map_err(|e| Error::protocol(format!("bad tree: {e}")))?;
                 for e in entries {
                     if !present(&e.id) {
-                        return Err(Error::protocol(format!("tree {} is missing an entry", u.id.short(12))));
+                        return Err(Error::protocol(format!(
+                            "tree {} is missing an entry",
+                            u.id.short(12)
+                        )));
                     }
                 }
             }
@@ -216,7 +249,9 @@ pub fn store_all(store: &Store, objects: &[Unpacked]) -> Result<usize> {
         }
         let id = store.write(u.kind, &u.body)?;
         if id != u.id {
-            return Err(Error::corrupt("store computed a different id than the pack announced"));
+            return Err(Error::corrupt(
+                "store computed a different id than the pack announced",
+            ));
         }
         fresh += 1;
     }
@@ -230,7 +265,9 @@ mod tests {
     use crate::testutil::{commit_file, repo};
 
     fn big(n: usize, tweak: usize) -> String {
-        (0..n).map(|i| format!("line {i} {}\n", if i == tweak { "changed" } else { "same" })).collect()
+        (0..n)
+            .map(|i| format!("line {i} {}\n", if i == tweak { "changed" } else { "same" }))
+            .collect()
     }
 
     #[test]
@@ -248,7 +285,10 @@ mod tests {
         assert_eq!(store_all(&b.store, &objs).unwrap(), 0);
         let w = crate::reach::walk(&b.store, &[tip]);
         assert!(w.missing.is_empty() && w.unreadable.is_empty());
-        assert_eq!(w.reachable.len(), crate::reach::walk(&a.store, &[tip]).reachable.len());
+        assert_eq!(
+            w.reachable.len(),
+            crate::reach::walk(&a.store, &[tip]).reachable.len()
+        );
     }
 
     #[test]
@@ -265,12 +305,35 @@ mod tests {
         let sel = select(&a.store, &[c2], &[c1]).unwrap();
         let thin = build(&a.store, &sel).unwrap();
         assert_eq!(thin.deltas, 1);
-        let full_blob = a.store.read_kind(&sel.objects.iter().find(|(_, k)| *k == Kind::Blob).unwrap().0, Kind::Blob).unwrap();
-        assert!(thin.bytes.len() < full_blob.len() / 4, "{} vs {}", thin.bytes.len(), full_blob.len());
+        let full_blob = a
+            .store
+            .read_kind(
+                &sel.objects
+                    .iter()
+                    .find(|(_, k)| *k == Kind::Blob)
+                    .unwrap()
+                    .0,
+                Kind::Blob,
+            )
+            .unwrap();
+        assert!(
+            thin.bytes.len() < full_blob.len() / 4,
+            "{} vs {}",
+            thin.bytes.len(),
+            full_blob.len()
+        );
         let objs = parse(&b.store, &thin.bytes, thin.objects, &Limits::default()).unwrap();
         check_closed(&b.store, &objs).unwrap();
         store_all(&b.store, &objs).unwrap();
-        assert_eq!(b.store.read_kind(&objs.iter().find(|u| u.kind == Kind::Blob).unwrap().id, Kind::Blob).unwrap(), full_blob);
+        assert_eq!(
+            b.store
+                .read_kind(
+                    &objs.iter().find(|u| u.kind == Kind::Blob).unwrap().id,
+                    Kind::Blob
+                )
+                .unwrap(),
+            full_blob
+        );
     }
 
     #[test]
@@ -280,7 +343,13 @@ mod tests {
         let c2 = commit_file(&a, "big.txt", &big(2000, 1500), "2");
         let thin = build(&a.store, &select(&a.store, &[c2], &[c1]).unwrap()).unwrap();
         let stranger = repo("tp-nobase-b");
-        let err = parse(&stranger.store, &thin.bytes, thin.objects, &Limits::default()).unwrap_err();
+        let err = parse(
+            &stranger.store,
+            &thin.bytes,
+            thin.objects,
+            &Limits::default(),
+        )
+        .unwrap_err();
         assert!(matches!(err, Error::Protocol(_)), "{err}");
     }
 
@@ -297,7 +366,16 @@ mod tests {
             assert!(got.is_err(), "flip at byte {i} was accepted");
         }
         for cut in 0..built.bytes.len() {
-            assert!(parse(&b.store, &built.bytes[..cut], built.objects, &Limits::default()).is_err(), "cut {cut}");
+            assert!(
+                parse(
+                    &b.store,
+                    &built.bytes[..cut],
+                    built.objects,
+                    &Limits::default()
+                )
+                .is_err(),
+                "cut {cut}"
+            );
         }
     }
 
@@ -306,10 +384,22 @@ mod tests {
         let a = repo("tp-limits");
         let tip = commit_file(&a, "f.txt", "x\n", "1");
         let built = build(&a.store, &select(&a.store, &[tip], &[]).unwrap()).unwrap();
-        assert!(parse(&a.store, &built.bytes, built.objects + 1, &Limits::default()).is_err());
-        let tiny = Limits { max_objects: 1, max_object_bytes: MAX_OBJECT };
+        assert!(parse(
+            &a.store,
+            &built.bytes,
+            built.objects + 1,
+            &Limits::default()
+        )
+        .is_err());
+        let tiny = Limits {
+            max_objects: 1,
+            max_object_bytes: MAX_OBJECT,
+        };
         assert!(parse(&a.store, &built.bytes, built.objects, &tiny).is_err());
-        let small = Limits { max_objects: 100, max_object_bytes: 1 };
+        let small = Limits {
+            max_objects: 100,
+            max_object_bytes: 1,
+        };
         assert!(parse(&a.store, &built.bytes, built.objects, &small).is_err());
         let mut trailing = built.bytes.clone();
         trailing.push(0);
@@ -322,7 +412,10 @@ mod tests {
         let c1 = commit_file(&a, "f", "1\n", "1");
         let c2 = commit_file(&a, "f", "2\n", "2");
         // Send only the newest commit and nothing else.
-        let sel = Selection { commits: vec![c2], ..Selection::default() };
+        let sel = Selection {
+            commits: vec![c2],
+            ..Selection::default()
+        };
         let built = build(&a.store, &sel).unwrap();
         let b = repo("tp-closed-b");
         let objs = parse(&b.store, &built.bytes, built.objects, &Limits::default()).unwrap();
