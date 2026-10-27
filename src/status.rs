@@ -224,7 +224,12 @@ pub fn print_opts(repo: &Repo, renames: bool, out: &mut dyn Write) -> Result<()>
     st.staged
         .retain(|(_, p)| !moves.iter().any(|m| &m.from == p || &m.to == p));
     match repo.head()? {
-        Head::Branch(name) => writeln!(out, "On branch {name}")?,
+        Head::Branch(name) => {
+            writeln!(out, "On branch {name}")?;
+            if let Some((up, rel)) = crate::upstream::relation(repo, &name)? {
+                writeln!(out, "{}", crate::upstream::describe(&up, &rel))?;
+            }
+        }
         Head::Detached(id) => writeln!(out, "HEAD detached at {}", id.short(8))?,
     }
     if repo.head_commit()?.is_none() {
