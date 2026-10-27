@@ -39,6 +39,7 @@ pub mod inspect;
 pub mod merge;
 pub mod merge3;
 pub mod mergebase;
+pub mod negotiate;
 pub mod object;
 pub mod opstate;
 pub mod pack;
