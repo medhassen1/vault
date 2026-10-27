@@ -61,6 +61,7 @@ pub mod rename;
 pub mod repack;
 pub mod repo;
 pub mod resolve;
+pub mod serve;
 pub mod sha256;
 pub mod stage;
 pub mod stash;
