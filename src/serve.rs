@@ -64,12 +64,22 @@ impl ServeOptions {
     }
 }
 
+/// A live connection, kept so shutdown can close idle ones.
+struct ConnEntry {
+    id: usize,
+    stream: TcpStream,
+    /// True while a request is being handled.
+    busy: Arc<AtomicBool>,
+}
+
 struct Shared {
     root: PathBuf,
     opts: ServeOptions,
     active: AtomicUsize,
     served: AtomicUsize,
     stop: AtomicBool,
+    next_id: AtomicUsize,
+    conns: Mutex<Vec<ConnEntry>>,
 }
 
 impl Shared {
@@ -104,6 +114,8 @@ impl Server {
             active: AtomicUsize::new(0),
             served: AtomicUsize::new(0),
             stop: AtomicBool::new(false),
+            next_id: AtomicUsize::new(0),
+            conns: Mutex::new(Vec::new()),
         });
         let workers: Arc<Mutex<Vec<JoinHandle<()>>>> = Arc::new(Mutex::new(Vec::new()));
         let accept = {
@@ -111,7 +123,12 @@ impl Server {
             let workers = Arc::clone(&workers);
             thread::spawn(move || accept_loop(listener, shared, workers))
         };
-        Ok(Server { addr, shared, accept: Some(accept), workers })
+        Ok(Server {
+            addr,
+            shared,
+            accept: Some(accept),
+            workers,
+        })
     }
 
     pub fn local_addr(&self) -> SocketAddr {
@@ -143,12 +160,30 @@ impl Server {
         if let Some(h) = self.accept.take() {
             let _ = h.join();
         }
+        // Idle connections are closed at once; ones in the middle of a
+        // request get until the deadline to finish, then are cut off.
         let deadline = Instant::now() + grace;
+        loop {
+            let remaining = {
+                let conns = self.shared.conns.lock().unwrap();
+                let past = Instant::now() >= deadline;
+                for c in conns.iter() {
+                    if past || !c.busy.load(Ordering::SeqCst) {
+                        let _ = c.stream.shutdown(Shutdown::Both);
+                    }
+                }
+                conns.len()
+            };
+            if remaining == 0 {
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+            if Instant::now() > deadline + Duration::from_secs(2) {
+                break;
+            }
+        }
         let handles: Vec<JoinHandle<()>> = std::mem::take(&mut *self.workers.lock().unwrap());
         for h in handles {
-            while !h.is_finished() && Instant::now() < deadline {
-                thread::sleep(Duration::from_millis(10));
-            }
             if h.is_finished() {
                 let _ = h.join();
             }
@@ -158,13 +193,21 @@ impl Server {
     fn wake_addr(&self) -> SocketAddr {
         let mut a = self.addr;
         if a.ip().is_unspecified() {
-            a.set_ip(if a.is_ipv4() { std::net::Ipv4Addr::LOCALHOST.into() } else { std::net::Ipv6Addr::LOCALHOST.into() });
+            a.set_ip(if a.is_ipv4() {
+                std::net::Ipv4Addr::LOCALHOST.into()
+            } else {
+                std::net::Ipv6Addr::LOCALHOST.into()
+            });
         }
         a
     }
 }
 
-fn accept_loop(listener: TcpListener, shared: Arc<Shared>, workers: Arc<Mutex<Vec<JoinHandle<()>>>>) {
+fn accept_loop(
+    listener: TcpListener,
+    shared: Arc<Shared>,
+    workers: Arc<Mutex<Vec<JoinHandle<()>>>>,
+) {
     for stream in listener.incoming() {
         if shared.stop.load(Ordering::SeqCst) {
             break;
@@ -177,13 +220,23 @@ fn accept_loop(listener: TcpListener, shared: Arc<Shared>, workers: Arc<Mutex<Ve
             continue;
         }
         shared.active.fetch_add(1, Ordering::SeqCst);
+        let id = shared.next_id.fetch_add(1, Ordering::SeqCst);
+        let busy = Arc::new(AtomicBool::new(false));
+        if let Ok(clone) = stream.try_clone() {
+            shared.conns.lock().unwrap().push(ConnEntry {
+                id,
+                stream: clone,
+                busy: Arc::clone(&busy),
+            });
+        }
         let s = Arc::clone(&shared);
         let handle = thread::spawn(move || {
-            let outcome = catch_unwind(AssertUnwindSafe(|| connection(&stream, &s)));
+            let outcome = catch_unwind(AssertUnwindSafe(|| connection(&stream, &s, &busy)));
             if outcome.is_err() {
                 s.log("a connection handler panicked");
             }
             let _ = stream.shutdown(Shutdown::Both);
+            s.conns.lock().unwrap().retain(|c| c.id != id);
             s.active.fetch_sub(1, Ordering::SeqCst);
             s.served.fetch_add(1, Ordering::SeqCst);
         });
@@ -197,7 +250,10 @@ fn accept_loop(listener: TcpListener, shared: Arc<Shared>, workers: Arc<Mutex<Ve
 pub fn tokens_match(expected: &str, given: &str) -> bool {
     let a = sha256::digest(expected.as_bytes());
     let b = sha256::digest(given.as_bytes());
-    a.iter().zip(b.iter()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+    a.iter()
+        .zip(b.iter())
+        .fold(0u8, |acc, (x, y)| acc | (x ^ y))
+        == 0
 }
 
 /// Map a client-supplied repository path onto a repository under `root`.
@@ -240,28 +296,38 @@ fn public_message(e: &Error) -> String {
     }
 }
 
-fn connection(stream: &TcpStream, shared: &Shared) {
-    let peer = stream.peer_addr().map(|a| a.to_string()).unwrap_or_default();
+fn connection(stream: &TcpStream, shared: &Shared, busy: &AtomicBool) {
+    let peer = stream
+        .peer_addr()
+        .map(|a| a.to_string())
+        .unwrap_or_default();
     let _ = stream.set_read_timeout(Some(shared.opts.io_timeout));
     let _ = stream.set_write_timeout(Some(shared.opts.io_timeout));
     let _ = stream.set_nodelay(true);
     let mut conn = Conn::new(stream);
-    if let Err(e) = session(&mut conn, shared) {
+    if let Err(e) = session(&mut conn, shared, busy) {
         shared.log(&format!("{peer}: {e}"));
         let _ = conn.send_error(code_for(&e), &public_message(&e));
     }
 }
 
-fn session(conn: &mut Conn<&TcpStream>, shared: &Shared) -> Result<()> {
+fn session(conn: &mut Conn<&TcpStream>, shared: &Shared, busy: &AtomicBool) -> Result<()> {
     let hello = match conn.recv_opt()? {
         None => return Ok(()),
         Some(m) => m,
     };
-    let Message::Hello { version, repo, token } = hello else {
+    let Message::Hello {
+        version,
+        repo,
+        token,
+    } = hello
+    else {
         return Err(Error::protocol("the first message must be Hello"));
     };
     if version != VERSION {
-        return Err(Error::invalid(format!("unsupported protocol version {version}; this server speaks {VERSION}")));
+        return Err(Error::invalid(format!(
+            "unsupported protocol version {version}; this server speaks {VERSION}"
+        )));
     }
     if let Some(expected) = &shared.opts.token {
         if !tokens_match(expected, &token) {
@@ -272,11 +338,32 @@ fn session(conn: &mut Conn<&TcpStream>, shared: &Shared) -> Result<()> {
         }
     }
     let repo = resolve_repo(&shared.root, &repo)?;
-    conn.send(&Message::HelloOk { version: VERSION, writable: !shared.opts.read_only })?;
+    conn.send(&Message::HelloOk {
+        version: VERSION,
+        writable: !shared.opts.read_only,
+    })?;
     loop {
-        match conn.recv_opt()? {
-            None | Some(Message::Bye) => return Ok(()),
-            Some(Message::ListRefs) => conn.send(&list_refs(&repo)?)?,
+        let msg = conn.recv_opt()?;
+        busy.store(true, Ordering::SeqCst);
+        let done = handle(conn, shared, &repo, msg);
+        busy.store(false, Ordering::SeqCst);
+        if done? {
+            return Ok(());
+        }
+    }
+}
+
+/// Handle one request. `Ok(true)` ends the session.
+fn handle(
+    conn: &mut Conn<&TcpStream>,
+    shared: &Shared,
+    repo: &Repo,
+    msg: Option<Message>,
+) -> Result<bool> {
+    {
+        match msg {
+            None | Some(Message::Bye) => return Ok(true),
+            Some(Message::ListRefs) => conn.send(&list_refs(repo)?)?,
             Some(Message::Fetch { wants, haves }) => {
                 let sel = negotiate::select(&repo.store, &wants, &haves)?;
                 let built = thinpack::build(&repo.store, &sel)?;
@@ -288,7 +375,7 @@ fn session(conn: &mut Conn<&TcpStream>, shared: &Shared) -> Result<()> {
                 }
                 let (data, count) = conn.recv_pack(shared.opts.max_pack_bytes)?;
                 let objects = thinpack::parse(&repo.store, &data, count, &shared.opts.limits)?;
-                let results = receive::receive_push(&repo, &updates, &objects)?;
+                let results = receive::receive_push(repo, &updates, &objects)?;
                 for r in &results {
                     match &r.error {
                         None => shared.log(&format!("updated {}", r.name)),
@@ -298,10 +385,14 @@ fn session(conn: &mut Conn<&TcpStream>, shared: &Shared) -> Result<()> {
                 conn.send(&Message::PushResult { results })?;
             }
             Some(other) => {
-                return Err(Error::protocol(format!("unexpected message type {}", other.type_code())));
+                return Err(Error::protocol(format!(
+                    "unexpected message type {}",
+                    other.type_code()
+                )));
             }
         }
     }
+    Ok(false)
 }
 
 fn list_refs(repo: &Repo) -> Result<Message> {
@@ -352,12 +443,20 @@ mod tests {
         o.addr = "127.0.0.1:0".into();
         tweak(&mut o);
         let server = Server::start(o).unwrap();
-        Fixture { root, server: Some(server), origin }
+        Fixture {
+            root,
+            server: Some(server),
+            origin,
+        }
     }
 
     impl Fixture {
         fn url(&self, path: &str) -> Url {
-            Url { host: "127.0.0.1".into(), port: self.server.as_ref().unwrap().local_addr().port(), path: path.into() }
+            Url {
+                host: "127.0.0.1".into(),
+                port: self.server.as_ref().unwrap().local_addr().port(),
+                path: path.into(),
+            }
         }
 
         fn client(&self, path: &str, token: &str) -> Result<Client<TcpStream>> {
@@ -389,7 +488,12 @@ mod tests {
     fn fetch_transfers_only_what_is_missing() {
         let f = fixture("srv-fetch", |_| {});
         let c1 = commit_file(&f.origin, "a.txt", &"x\n".repeat(500), "one");
-        let c2 = commit_file(&f.origin, "a.txt", &format!("{}y\n", "x\n".repeat(500)), "two");
+        let c2 = commit_file(
+            &f.origin,
+            "a.txt",
+            &format!("{}y\n", "x\n".repeat(500)),
+            "two",
+        );
         f.origin.write_ref("refs/heads/main", &c2).unwrap();
         let local = repo("srv-fetch-local");
         let mut c = f.client("proj", "").unwrap();
@@ -402,7 +506,13 @@ mod tests {
         let first = c.fetch(&other.store, &[c1], &[]).unwrap();
         thinpack::store_all(&other.store, &first).unwrap();
         let delta = c.fetch(&other.store, &[c2], &[c1]).unwrap();
-        assert_eq!(delta.iter().filter(|u| u.kind == crate::object::Kind::Commit).count(), 1);
+        assert_eq!(
+            delta
+                .iter()
+                .filter(|u| u.kind == crate::object::Kind::Commit)
+                .count(),
+            1
+        );
         assert!(other.store.contains(&c1) && !other.store.contains(&c2));
         thinpack::store_all(&other.store, &delta).unwrap();
         assert!(other.store.contains(&c2));
@@ -415,15 +525,25 @@ mod tests {
         let local = repo("srv-push-local");
         let c1 = commit_file(&local, "a.txt", "1\n", "one");
         let c2 = commit_file(&local, "a.txt", "2\n", "two");
-        let up = |old, new| Update { name: "refs/heads/main".into(), old, new, force: false, check_old: false };
+        let up = |old, new| Update {
+            name: "refs/heads/main".into(),
+            old,
+            new,
+            force: false,
+            check_old: false,
+        };
         let mut c = f.client("proj", "").unwrap();
         let r = c.push(&local.store, &[up(None, Some(c1))], &[]).unwrap();
         assert_eq!(r[0].error, None);
         assert_eq!(f.origin.read_ref("refs/heads/main").unwrap(), Some(c1));
-        let r = c.push(&local.store, &[up(Some(c1), Some(c2))], &[c1]).unwrap();
+        let r = c
+            .push(&local.store, &[up(Some(c1), Some(c2))], &[c1])
+            .unwrap();
         assert_eq!(r[0].error, None);
         assert_eq!(f.origin.read_ref("refs/heads/main").unwrap(), Some(c2));
-        let r = c.push(&local.store, &[up(Some(c2), Some(c1))], &[c2]).unwrap();
+        let r = c
+            .push(&local.store, &[up(Some(c2), Some(c1))], &[c2])
+            .unwrap();
         assert!(r[0].error.as_deref().unwrap().contains("non-fast-forward"));
         assert_eq!(f.origin.read_ref("refs/heads/main").unwrap(), Some(c2));
         f.stop();
@@ -436,7 +556,13 @@ mod tests {
         let c1 = commit_file(&local, "a", "1\n", "one");
         let mut c = f.client("proj", "").unwrap();
         assert!(!c.writable);
-        let u = Update { name: "refs/heads/main".into(), old: None, new: Some(c1), force: false, check_old: false };
+        let u = Update {
+            name: "refs/heads/main".into(),
+            old: None,
+            new: Some(c1),
+            force: false,
+            check_old: false,
+        };
         assert!(c.push(&local.store, &[u], &[]).is_err());
         assert!(f.origin.read_ref("refs/heads/main").unwrap().is_none());
         f.stop();
@@ -445,7 +571,10 @@ mod tests {
     #[test]
     fn tokens_are_enforced() {
         let f = fixture("srv-token", |o| o.token = Some("sesame".into()));
-        let err = f.client("proj", "wrong").err().expect("bad token must fail");
+        let err = f
+            .client("proj", "wrong")
+            .err()
+            .expect("bad token must fail");
         assert!(err.to_string().contains("authentication"), "{err}");
         assert!(f.client("proj", "").is_err());
         assert!(f.client("proj", "sesame").is_ok());
@@ -459,7 +588,18 @@ mod tests {
         let outside = temp_dir("srv-paths-outside");
         Repo::init(&outside.join("secret")).unwrap();
         std::os::unix::fs::symlink(outside.join("secret"), f.root.join("link")).unwrap();
-        for bad in ["..", "../proj", "proj/../../x", "/etc", "missing", "proj/.vault", ".vault", "link", "proj\\x", "proj/\0"] {
+        for bad in [
+            "..",
+            "../proj",
+            "proj/../../x",
+            "/etc",
+            "missing",
+            "proj/.vault",
+            ".vault",
+            "link",
+            "proj\\x",
+            "proj/\0",
+        ] {
             assert!(f.client(bad, "").is_err(), "{bad:?} was accepted");
         }
         assert!(f.client("proj/", "").is_ok());
@@ -499,8 +639,50 @@ mod tests {
         let f = fixture("srv-busy", |o| o.max_connections = 1);
         let held = f.client("proj", "").unwrap();
         let second = f.client("proj", "");
-        assert!(second.is_err(), "the second connection should be refused while the first is open");
+        assert!(
+            second.is_err(),
+            "the second connection should be refused while the first is open"
+        );
         drop(held);
         f.stop();
+    }
+}
+
+#[cfg(test)]
+mod shutdown_tests {
+    use super::*;
+    use crate::client::Client;
+    use crate::remote::Url;
+    use crate::store::temp_dir;
+
+    #[test]
+    fn shutdown_closes_idle_connections_promptly() {
+        let root = temp_dir("srv-shutdown");
+        Repo::init(&root.join("proj")).unwrap();
+        let mut o = ServeOptions::new(&root);
+        o.addr = "127.0.0.1:0".into();
+        let server = Server::start(o).unwrap();
+        let url = Url {
+            host: "127.0.0.1".into(),
+            port: server.local_addr().port(),
+            path: "proj".into(),
+        };
+        let mut idle = Client::connect(&url, "", Duration::from_secs(5)).unwrap();
+        idle.list_refs().unwrap();
+        let started = Instant::now();
+        server.shutdown(Duration::from_secs(10));
+        assert!(
+            started.elapsed() < Duration::from_secs(3),
+            "shutdown took {:?}",
+            started.elapsed()
+        );
+        assert!(
+            idle.list_refs().is_err(),
+            "the idle connection should have been closed"
+        );
+        assert!(
+            Client::connect(&url, "", Duration::from_millis(500)).is_err(),
+            "the port should be closed"
+        );
     }
 }
