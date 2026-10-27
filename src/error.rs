@@ -12,6 +12,8 @@ pub enum Error {
     Invalid(String),
     /// A named thing (revision, branch, path) does not exist.
     NotFound(String),
+    /// The other end of a network connection broke the protocol.
+    Protocol(String),
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -26,6 +28,9 @@ impl Error {
     pub fn not_found(msg: impl Into<String>) -> Self {
         Error::NotFound(msg.into())
     }
+    pub fn protocol(msg: impl Into<String>) -> Self {
+        Error::Protocol(msg.into())
+    }
 }
 
 impl fmt::Display for Error {
@@ -35,6 +40,7 @@ impl fmt::Display for Error {
             Error::Corrupt(m) => write!(f, "corrupt repository: {m}"),
             Error::Invalid(m) => write!(f, "{m}"),
             Error::NotFound(m) => write!(f, "not found: {m}"),
+            Error::Protocol(m) => write!(f, "protocol error: {m}"),
         }
     }
 }
