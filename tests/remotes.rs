@@ -196,3 +196,50 @@ fn upstream_tracking_shows_in_status_and_branch_listings() {
         .fail()
         .contains("fetch first"));
 }
+
+#[test]
+fn rename_show_set_url_and_fetch_all() {
+    let (origin, server) = served("rem-misc", &[]);
+    origin_commit(&origin);
+    let work = temp_dir("rem-misc-w");
+    vault(&work, &["clone", &server.url("proj")]).ok();
+    let w = work.join("proj");
+    assert_eq!(
+        read(&w, "readme.txt"),
+        "hello\n",
+        "the directory name comes from the url"
+    );
+
+    let shown = vault(&w, &["remote", "show", "origin"]).ok();
+    assert!(
+        shown.contains("HEAD branch: main") && shown.contains("tracked"),
+        "{shown}"
+    );
+    vault(&origin, &["branch", "extra"]).ok();
+    assert!(vault(&w, &["remote", "show", "origin"])
+        .ok()
+        .contains("new (next fetch will store it)"));
+
+    vault(&w, &["remote", "rename", "origin", "upstream"]).ok();
+    assert_eq!(vault(&w, &["remote"]).ok().trim(), "upstream");
+    assert!(vault(&w, &["status"]).ok().contains("'upstream/main'"));
+    vault(&w, &["remote", "add", "second", &server.url("proj")]).ok();
+    let out = vault(&w, &["fetch", "--all"]).ok();
+    assert!(
+        out.contains("upstream/extra") && out.contains("second/main"),
+        "{out}"
+    );
+    assert_eq!(
+        vault(&w, &["remote", "get-url", "second"]).ok().trim(),
+        server.url("proj")
+    );
+    vault(
+        &w,
+        &["remote", "set-url", "second", "vault://127.0.0.1:1/gone"],
+    )
+    .ok();
+    assert!(vault(&w, &["fetch", "second"])
+        .fail()
+        .contains("cannot connect"));
+    assert!(vault(&w, &["fetch", "--all", "upstream"]).code == 2);
+}
