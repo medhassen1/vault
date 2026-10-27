@@ -26,6 +26,7 @@ pub mod error;
 pub mod expiry;
 pub mod fault;
 pub mod fileops;
+pub mod frame;
 pub mod fsck;
 pub mod gc;
 pub mod graph;
