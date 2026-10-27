@@ -325,3 +325,182 @@ pub fn log_to_stderr() -> LogFn {
         let _ = writeln!(std::io::stderr(), "vault serve: {m}");
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::client::Client;
+    use crate::proto::Update;
+    use crate::remote::Url;
+    use crate::store::temp_dir;
+    use crate::testutil::{commit_file, repo};
+
+    /// A server over a root directory holding one repository named `proj`.
+    struct Fixture {
+        root: PathBuf,
+        server: Option<Server>,
+        origin: Repo,
+    }
+
+    fn fixture(name: &str, tweak: impl FnOnce(&mut ServeOptions)) -> Fixture {
+        let root = temp_dir(name);
+        let origin = Repo::init(&root.join("proj")).unwrap();
+        origin.config_set("user.name", "T").unwrap();
+        origin.config_set("user.email", "t@t").unwrap();
+        origin.set_head_branch("parking").unwrap();
+        let mut o = ServeOptions::new(&root);
+        o.addr = "127.0.0.1:0".into();
+        tweak(&mut o);
+        let server = Server::start(o).unwrap();
+        Fixture { root, server: Some(server), origin }
+    }
+
+    impl Fixture {
+        fn url(&self, path: &str) -> Url {
+            Url { host: "127.0.0.1".into(), port: self.server.as_ref().unwrap().local_addr().port(), path: path.into() }
+        }
+
+        fn client(&self, path: &str, token: &str) -> Result<Client<TcpStream>> {
+            Client::connect(&self.url(path), token, Duration::from_secs(5))
+        }
+
+        fn stop(mut self) {
+            self.server.take().unwrap().shutdown(Duration::from_secs(5));
+        }
+    }
+
+    #[test]
+    fn lists_refs_and_head() {
+        let f = fixture("srv-refs", |_| {});
+        let c1 = commit_file(&f.origin, "a.txt", "1\n", "one");
+        f.origin.write_ref("refs/heads/main", &c1).unwrap();
+        f.origin.write_ref("refs/tags/v1", &c1).unwrap();
+        let mut c = f.client("proj", "").unwrap();
+        assert!(c.writable);
+        let refs = c.list_refs().unwrap();
+        assert_eq!(refs.head.as_deref(), Some("parking"));
+        assert_eq!(refs.get("refs/heads/main"), Some(c1));
+        assert_eq!(refs.tags().count(), 1);
+        c.close();
+        f.stop();
+    }
+
+    #[test]
+    fn fetch_transfers_only_what_is_missing() {
+        let f = fixture("srv-fetch", |_| {});
+        let c1 = commit_file(&f.origin, "a.txt", &"x\n".repeat(500), "one");
+        let c2 = commit_file(&f.origin, "a.txt", &format!("{}y\n", "x\n".repeat(500)), "two");
+        f.origin.write_ref("refs/heads/main", &c2).unwrap();
+        let local = repo("srv-fetch-local");
+        let mut c = f.client("proj", "").unwrap();
+        let all = c.fetch(&local.store, &[c2], &[]).unwrap();
+        thinpack::store_all(&local.store, &all).unwrap();
+        let again = c.fetch(&local.store, &[c2], &[c2]).unwrap();
+        assert!(again.is_empty());
+        // Ask for the older state first on a fresh store, then the newer one.
+        let other = repo("srv-fetch-other");
+        let first = c.fetch(&other.store, &[c1], &[]).unwrap();
+        thinpack::store_all(&other.store, &first).unwrap();
+        let delta = c.fetch(&other.store, &[c2], &[c1]).unwrap();
+        assert_eq!(delta.iter().filter(|u| u.kind == crate::object::Kind::Commit).count(), 1);
+        assert!(other.store.contains(&c1) && !other.store.contains(&c2));
+        thinpack::store_all(&other.store, &delta).unwrap();
+        assert!(other.store.contains(&c2));
+        f.stop();
+    }
+
+    #[test]
+    fn push_creates_and_fast_forwards_and_rejects_the_rest() {
+        let f = fixture("srv-push", |_| {});
+        let local = repo("srv-push-local");
+        let c1 = commit_file(&local, "a.txt", "1\n", "one");
+        let c2 = commit_file(&local, "a.txt", "2\n", "two");
+        let up = |old, new| Update { name: "refs/heads/main".into(), old, new, force: false, check_old: false };
+        let mut c = f.client("proj", "").unwrap();
+        let r = c.push(&local.store, &[up(None, Some(c1))], &[]).unwrap();
+        assert_eq!(r[0].error, None);
+        assert_eq!(f.origin.read_ref("refs/heads/main").unwrap(), Some(c1));
+        let r = c.push(&local.store, &[up(Some(c1), Some(c2))], &[c1]).unwrap();
+        assert_eq!(r[0].error, None);
+        assert_eq!(f.origin.read_ref("refs/heads/main").unwrap(), Some(c2));
+        let r = c.push(&local.store, &[up(Some(c2), Some(c1))], &[c2]).unwrap();
+        assert!(r[0].error.as_deref().unwrap().contains("non-fast-forward"));
+        assert_eq!(f.origin.read_ref("refs/heads/main").unwrap(), Some(c2));
+        f.stop();
+    }
+
+    #[test]
+    fn a_read_only_server_refuses_pushes() {
+        let f = fixture("srv-ro", |o| o.read_only = true);
+        let local = repo("srv-ro-local");
+        let c1 = commit_file(&local, "a", "1\n", "one");
+        let mut c = f.client("proj", "").unwrap();
+        assert!(!c.writable);
+        let u = Update { name: "refs/heads/main".into(), old: None, new: Some(c1), force: false, check_old: false };
+        assert!(c.push(&local.store, &[u], &[]).is_err());
+        assert!(f.origin.read_ref("refs/heads/main").unwrap().is_none());
+        f.stop();
+    }
+
+    #[test]
+    fn tokens_are_enforced() {
+        let f = fixture("srv-token", |o| o.token = Some("sesame".into()));
+        let err = f.client("proj", "wrong").err().expect("bad token must fail");
+        assert!(err.to_string().contains("authentication"), "{err}");
+        assert!(f.client("proj", "").is_err());
+        assert!(f.client("proj", "sesame").is_ok());
+        assert!(tokens_match("a", "a") && !tokens_match("a", "b") && !tokens_match("a", ""));
+        f.stop();
+    }
+
+    #[test]
+    fn paths_cannot_escape_the_root_or_name_unknown_repos() {
+        let f = fixture("srv-paths", |_| {});
+        let outside = temp_dir("srv-paths-outside");
+        Repo::init(&outside.join("secret")).unwrap();
+        std::os::unix::fs::symlink(outside.join("secret"), f.root.join("link")).unwrap();
+        for bad in ["..", "../proj", "proj/../../x", "/etc", "missing", "proj/.vault", ".vault", "link", "proj\\x", "proj/\0"] {
+            assert!(f.client(bad, "").is_err(), "{bad:?} was accepted");
+        }
+        assert!(f.client("proj/", "").is_ok());
+        assert!(f.client("./proj", "").is_err());
+        f.stop();
+    }
+
+    #[test]
+    fn many_clients_at_once_and_clean_shutdown() {
+        let f = fixture("srv-many", |_| {});
+        let c1 = commit_file(&f.origin, "a", "1\n", "one");
+        f.origin.write_ref("refs/heads/main", &c1).unwrap();
+        let url = f.url("proj");
+        let threads: Vec<_> = (0..12)
+            .map(|_| {
+                let url = url.clone();
+                thread::spawn(move || {
+                    let mut c = Client::connect(&url, "", Duration::from_secs(5)).unwrap();
+                    for _ in 0..5 {
+                        assert_eq!(c.list_refs().unwrap().refs.len(), 2); // parking + main
+                    }
+                    c.close();
+                })
+            })
+            .collect();
+        for t in threads {
+            t.join().unwrap();
+        }
+        let server = f.server.as_ref().unwrap();
+        server.wait_served(12);
+        assert_eq!(server.active(), 0);
+        f.stop();
+    }
+
+    #[test]
+    fn too_many_connections_get_a_busy_error() {
+        let f = fixture("srv-busy", |o| o.max_connections = 1);
+        let held = f.client("proj", "").unwrap();
+        let second = f.client("proj", "");
+        assert!(second.is_err(), "the second connection should be refused while the first is open");
+        drop(held);
+        f.stop();
+    }
+}
