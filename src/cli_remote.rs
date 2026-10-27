@@ -135,6 +135,11 @@ pub fn cmd_push(rest: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
             "-d",
         ],
     )?;
+    if p.flag("-d") && p.positional.len() < 2 {
+        return Err(usage(
+            "push --delete needs a remote and the branch or tag to delete",
+        ));
+    }
     let repo = open(cwd)?;
     let (remote, spec_args): (String, &[String]) = match p.positional.split_first() {
         None => (default_remote(&repo)?, &[]),
@@ -150,9 +155,6 @@ pub fn cmd_push(rest: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
         } else {
             RefSpec::parse(s)?
         });
-    }
-    if p.flag("-d") && specs.is_empty() {
-        return Err(usage("push --delete needs the branch or tag to delete"));
     }
     let opts = PushOptions {
         force: p.flag("-f") || p.flag("--force"),
