@@ -18,6 +18,7 @@ pub mod cli_store;
 pub mod commit;
 pub mod compress;
 pub mod counts;
+pub mod conn;
 pub mod crc32;
 pub mod delta;
 pub mod diff;
