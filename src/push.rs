@@ -356,3 +356,268 @@ pub fn describe(p: &PushedRef, dry: bool) -> String {
         Status::Rejected(why) => format!(" ! [rejected]        {src} -> {dst} ({why})"),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fetch::{fetch, FetchOptions};
+    use crate::testnet::Net;
+    use crate::testutil::{commit_file, repo};
+
+    fn spec(s: &str) -> RefSpec {
+        RefSpec::parse(s).unwrap()
+    }
+
+    fn run(r: &Repo, specs: &[&str], opts: &PushOptions) -> (PushReport, String) {
+        let specs: Vec<RefSpec> = specs.iter().map(|s| spec(s)).collect();
+        let mut out = Vec::new();
+        let rep = push(r, "origin", &specs, opts, &mut out).unwrap();
+        (rep, String::from_utf8(out).unwrap())
+    }
+
+    fn client_repo(name: &str, net: &Net) -> Repo {
+        let r = repo(name);
+        r.remote_add("origin", &net.url()).unwrap();
+        r
+    }
+
+    #[test]
+    fn refspecs_parse() {
+        assert_eq!(
+            spec("main"),
+            RefSpec {
+                src: Some("main".into()),
+                dst: "main".into()
+            }
+        );
+        assert_eq!(
+            spec("a:b"),
+            RefSpec {
+                src: Some("a".into()),
+                dst: "b".into()
+            }
+        );
+        assert_eq!(
+            spec(":gone"),
+            RefSpec {
+                src: None,
+                dst: "gone".into()
+            }
+        );
+        assert_eq!(spec("+main").dst, "main");
+        for bad in ["a:", "", "a:..", "a:-x", "a:b c"] {
+            assert!(RefSpec::parse(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn first_push_creates_the_branch_and_sets_the_upstream() {
+        let net = Net::start("push-first");
+        let l = client_repo("push-first-l", &net);
+        let c1 = commit_file(&l, "a.txt", "1\n", "one");
+        l.write_ref("refs/heads/main", &c1).unwrap();
+        l.set_head_branch("main").unwrap();
+        let opts = PushOptions {
+            set_upstream: true,
+            ..Default::default()
+        };
+        let (rep, text) = run(&l, &["main"], &opts);
+        assert_eq!(rep.refs[0].status, Status::Created);
+        assert_eq!(net.origin.read_ref("refs/heads/main").unwrap(), Some(c1));
+        assert_eq!(l.read_ref("refs/remotes/origin/main").unwrap(), Some(c1));
+        assert_eq!(
+            l.config_get("branch.main.remote").as_deref(),
+            Some("origin")
+        );
+        assert_eq!(l.config_get("branch.main.merge").as_deref(), Some("main"));
+        assert!(
+            text.contains("[new branch]") && text.contains("set up to track origin/main"),
+            "{text}"
+        );
+
+        // With the upstream set, a bare push does the obvious thing.
+        let c2 = commit_file(&l, "a.txt", "2\n", "two");
+        let mut out = Vec::new();
+        let rep = push(&l, "origin", &[], &PushOptions::default(), &mut out).unwrap();
+        assert_eq!(rep.refs[0].status, Status::FastForward);
+        assert_eq!(net.origin.read_ref("refs/heads/main").unwrap(), Some(c2));
+        let (rep, text) = run(&l, &["main"], &PushOptions::default());
+        assert_eq!(rep.refs[0].status, Status::UpToDate);
+        assert!(text.contains("up to date"), "{text}");
+    }
+
+    #[test]
+    fn diverged_pushes_are_rejected_until_forced_and_leases_protect_others_work() {
+        let net = Net::start("push-diverge");
+        let l = client_repo("push-diverge-l", &net);
+        let base = commit_file(&l, "a.txt", "base\n", "base");
+        l.write_ref("refs/heads/main", &base).unwrap();
+        l.set_head_branch("main").unwrap();
+        run(&l, &["main"], &PushOptions::default());
+        // Someone else advances the remote.
+        let theirs = commit_file(&net.origin, "other.txt", "theirs\n", "theirs");
+        net.origin.write_ref("refs/heads/main", &theirs).unwrap();
+        let mine = commit_file(&l, "a.txt", "mine\n", "mine");
+
+        // We have not fetched, so the remote tip is unknown to us.
+        let (rep, text) = run(&l, &["main"], &PushOptions::default());
+        assert!(
+            matches!(&rep.refs[0].status, Status::Rejected(m) if m.contains("fetch first")),
+            "{text}"
+        );
+        assert_eq!(rep.rejected(), 1);
+
+        fetch(&l, "origin", &FetchOptions::default(), &mut Vec::new()).unwrap();
+        let (rep, _) = run(&l, &["main"], &PushOptions::default());
+        assert!(
+            matches!(&rep.refs[0].status, Status::Rejected(m) if m.contains("non-fast-forward"))
+        );
+        assert_eq!(
+            net.origin.read_ref("refs/heads/main").unwrap(),
+            Some(theirs)
+        );
+
+        // The remote moves again after our fetch: a lease must refuse.
+        let theirs2 = commit_file(&net.origin, "other.txt", "again\n", "again");
+        net.origin.write_ref("refs/heads/main", &theirs2).unwrap();
+        let lease = PushOptions {
+            lease: true,
+            ..Default::default()
+        };
+        let (rep, _) = run(&l, &["main"], &lease);
+        assert!(
+            matches!(&rep.refs[0].status, Status::Rejected(m) if m.contains("stale")),
+            "{:?}",
+            rep.refs[0]
+        );
+        assert_eq!(
+            net.origin.read_ref("refs/heads/main").unwrap(),
+            Some(theirs2)
+        );
+
+        // After fetching, the lease matches and the forced push wins.
+        fetch(&l, "origin", &FetchOptions::default(), &mut Vec::new()).unwrap();
+        let (rep, text) = run(&l, &["main"], &lease);
+        assert_eq!(rep.refs[0].status, Status::Forced, "{text}");
+        assert!(text.contains("forced update"));
+        assert_eq!(net.origin.read_ref("refs/heads/main").unwrap(), Some(mine));
+    }
+
+    #[test]
+    fn plain_force_overwrites_and_dry_run_changes_nothing() {
+        let net = Net::start("push-force");
+        let l = client_repo("push-force-l", &net);
+        let a = commit_file(&l, "a.txt", "a\n", "a");
+        l.write_ref("refs/heads/main", &a).unwrap();
+        l.set_head_branch("main").unwrap();
+        run(&l, &["main"], &PushOptions::default());
+        let theirs = commit_file(&net.origin, "o.txt", "o\n", "o");
+        net.origin.write_ref("refs/heads/main", &theirs).unwrap();
+        let b = commit_file(&l, "a.txt", "b\n", "b");
+        let dry = PushOptions {
+            force: true,
+            dry_run: true,
+            ..Default::default()
+        };
+        let (rep, text) = run(&l, &["main"], &dry);
+        assert_eq!(rep.refs[0].status, Status::Forced);
+        assert!(text.contains("(dry run)"), "{text}");
+        assert_eq!(
+            net.origin.read_ref("refs/heads/main").unwrap(),
+            Some(theirs)
+        );
+        let (rep, _) = run(
+            &l,
+            &["main"],
+            &PushOptions {
+                force: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(rep.rejected(), 0);
+        assert_eq!(net.origin.read_ref("refs/heads/main").unwrap(), Some(b));
+    }
+
+    #[test]
+    fn deleting_remote_branches_and_pushing_tags() {
+        let net = Net::start("push-del");
+        let l = client_repo("push-del-l", &net);
+        let a = commit_file(&l, "a.txt", "a\n", "a");
+        l.write_ref("refs/heads/main", &a).unwrap();
+        l.write_ref("refs/heads/topic", &a).unwrap();
+        l.set_head_branch("main").unwrap();
+        run(&l, &["main", "topic"], &PushOptions::default());
+        assert!(net.origin.read_ref("refs/heads/topic").unwrap().is_some());
+        let (rep, _) = run(&l, &[":topic"], &PushOptions::default());
+        assert_eq!(rep.refs[0].status, Status::Deleted);
+        assert!(net.origin.read_ref("refs/heads/topic").unwrap().is_none());
+        assert!(l.read_ref("refs/remotes/origin/topic").unwrap().is_none());
+        let (rep, _) = run(&l, &[":topic"], &PushOptions::default());
+        assert!(matches!(rep.refs[0].status, Status::Rejected(_)));
+
+        l.write_ref("refs/tags/v1", &a).unwrap();
+        let (rep, text) = run(
+            &l,
+            &[],
+            &PushOptions {
+                tags: true,
+                ..Default::default()
+            },
+        );
+        assert!(
+            rep.refs
+                .iter()
+                .any(|r| r.name == "refs/tags/v1" && r.status == Status::Created),
+            "{text}"
+        );
+        assert_eq!(net.origin.read_ref("refs/tags/v1").unwrap(), Some(a));
+        let b = commit_file(&l, "a.txt", "b\n", "b");
+        l.write_ref("refs/tags/v1", &b).unwrap();
+        let (rep, _) = run(
+            &l,
+            &[],
+            &PushOptions {
+                tags: true,
+                ..Default::default()
+            },
+        );
+        assert!(matches!(&rep.refs[0].status, Status::Rejected(m) if m.contains("tag")));
+        assert_eq!(net.origin.read_ref("refs/tags/v1").unwrap(), Some(a));
+    }
+
+    #[test]
+    fn unknown_sources_read_only_servers_and_checked_out_branches_are_reported() {
+        let net = Net::with("push-errs", |o| o.read_only = true);
+        let l = client_repo("push-errs-l", &net);
+        let a = commit_file(&l, "a.txt", "a\n", "a");
+        l.write_ref("refs/heads/main", &a).unwrap();
+        let err = push(
+            &l,
+            "origin",
+            &[spec("nothing")],
+            &PushOptions::default(),
+            &mut Vec::new(),
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("does not match anything"), "{err}");
+        let err = push(
+            &l,
+            "origin",
+            &[spec("main")],
+            &PushOptions::default(),
+            &mut Vec::new(),
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("read-only"), "{err}");
+
+        let net2 = Net::start("push-checked-out");
+        net2.origin.set_head_branch("main").unwrap();
+        l.config_set("remote.origin.url", &net2.url()).unwrap();
+        let (rep, text) = run(&l, &["main"], &PushOptions::default());
+        assert!(
+            matches!(&rep.refs[0].status, Status::Rejected(m) if m.contains("checked-out")),
+            "{text}"
+        );
+        assert!(net2.origin.read_ref("refs/heads/main").unwrap().is_none());
+    }
+}
