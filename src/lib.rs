@@ -65,6 +65,7 @@ pub(crate) mod testutil;
 pub mod timefmt;
 pub mod tree;
 pub mod treemerge;
+pub mod wire;
 pub mod worktree;
 
 pub use error::{Error, Result};
