@@ -88,6 +88,7 @@ pub struct Server {
 
 impl Server {
     /// Serve `root` on a free local port. Extra arguments go to `serve`.
+    #[allow(clippy::zombie_processes)] // `Drop` kills and waits for the child
     pub fn start(root: &Path, extra: &[&str]) -> Server {
         let port_file = root.join(".port");
         let _ = fs::remove_file(&port_file);

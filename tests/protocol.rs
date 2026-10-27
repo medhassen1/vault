@@ -198,7 +198,7 @@ fn random_garbage_and_mutated_sessions_never_hurt_the_server() {
                 let i = (rng.next() as usize) % bytes.len();
                 bytes[i] ^= 1 << (rng.next() % 8);
             }
-            if rng.next() % 4 == 0 {
+            if rng.next().is_multiple_of(4) {
                 bytes.truncate((rng.next() as usize) % bytes.len());
             }
         }
