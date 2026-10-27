@@ -13,7 +13,9 @@ it in this list.
 | algorithms | `diff`, `diffview`, `status`, `history`, `mergebase`, `merge3`, `treemerge`, `rename`, `graph`, `blame` | Myers diff, snapshot comparison, ancestry walks, the three-way merge stack, rename detection, graph drawing, line attribution |
 | operations | `stage`, `switch`, `branches`, `fileops`, `inspect`, `apply`, `merge`, `pick`, `rebase`, `stash`, `resolve`, `opstate` | the commands themselves |
 | maintenance | `reach`, `repack`, `gc`, `prune`, `fsck`, `counts`, `fault`, `reflog` | what is reachable, repacking, garbage collection, verification, size reports, reflogs |
-| interface | `args`, `cli`, `cli_ops`, `cli_store` | option parsing and dispatch |
+| network | `wire`, `frame`, `proto`, `conn`, `negotiate`, `thinpack`, `lockfile`, `receive`, `serve`, `client`, `remote`, `upstream` | byte codec, checksummed frames, protocol messages, pack transfer, deciding what to send, verifying and applying a push, the TCP server and client, remote config, upstream tracking |
+| remote operations | `fetch`, `push`, `pull`, `clone` | the commands built on the client |
+| interface | `args`, `cli`, `cli_ops`, `cli_store`, `cli_remote` | option parsing and dispatch |
 
 ## Data flow of a commit
 
@@ -123,6 +125,41 @@ that was readable before is still readable:
 `fault::Fault` lets tests make `gc` or `repack` fail between those steps, and
 the tests then check that nothing was lost and that a second run finishes
 the work.
+
+## Talking to other repositories
+
+The wire format is documented in [PROTOCOL.md](PROTOCOL.md); this is how the
+pieces fit together.
+
+* **Selecting objects** (`negotiate::select`). Given what the receiver wants
+  and the commit ids it says it has, the sender walks commits from the wants
+  until it reaches a have. The trees and blobs of those boundary commits form
+  an exclusion set (and a table of `path -> blob` delta bases); every tree
+  and blob of the new commits outside that set is sent. Cost is proportional
+  to the new history, not the whole history, apart from computing the
+  ancestors of the haves.
+* **Thin packs** (`thinpack`). A new blob with the same path as a boundary
+  blob is sent as a delta when that saves space. Parsing is strict and
+  two-phase: everything is decompressed, resolved and hash-checked in memory
+  first, closure is checked, and only then does anything touch the store.
+  This is what makes an interrupted or forged transfer harmless.
+* **One session type for both directions** (`conn::Conn`). It sends and
+  receives typed messages and chunked packs over any `Read + Write`, which is
+  also how the tests drive fake servers and clients without sockets.
+* **The server** (`serve`) is one thread per connection plus an accept loop.
+  Shutdown closes idle connections at once, lets busy ones finish, then cuts
+  them off after a grace period. Handlers run under `catch_unwind`.
+* **Applying a push** (`receive`) verifies the pack, then takes
+  `receive.lock` for the duration of the ref updates so that the
+  fast-forward and `check_old` tests and the writes are one atomic step with
+  respect to other pushes.
+* **Remote-tracking refs** live under `refs/remotes/<remote>/`. They are
+  roots for `gc`, `prune` and `fsck`, and resolve as plain names
+  (`origin/main`).
+
+Unknown peers are never trusted: every length is bounded before allocation,
+every list count must fit in its message, every id is recomputed, and ref
+names are limited to branches and tags.
 
 ## Reflogs
 
