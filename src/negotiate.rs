@@ -142,3 +142,75 @@ pub fn select(store: &Store, wants: &[Id], haves: &[Id]) -> Result<Selection> {
     sel.commits = commits.into_iter().map(|(_, id)| id).collect();
     Ok(sel)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testutil::{commit_file, repo};
+
+    #[test]
+    fn everything_is_sent_when_the_receiver_has_nothing() {
+        let r = repo("neg-all");
+        let a = commit_file(&r, "a.txt", "one\n", "first");
+        let b = commit_file(&r, "b.txt", "two\n", "second");
+        let sel = select(&r.store, &[b], &[]).unwrap();
+        assert_eq!(sel.commits, vec![b, a]);
+        // two commits: root tree + a.txt, then tree + b.txt (a.txt blob is shared)
+        let blobs = sel.objects.iter().filter(|(_, k)| *k == Kind::Blob).count();
+        let trees = sel.objects.iter().filter(|(_, k)| *k == Kind::Tree).count();
+        assert_eq!((blobs, trees), (2, 2));
+        assert!(sel.base_by_name.is_empty());
+    }
+
+    #[test]
+    fn only_the_difference_is_sent_and_bases_are_offered() {
+        let r = repo("neg-diff");
+        let a = commit_file(&r, "a.txt", "one\n", "first");
+        let b = commit_file(&r, "a.txt", "one\ntwo\n", "second");
+        let sel = select(&r.store, &[b], &[a]).unwrap();
+        assert_eq!(sel.commits, vec![b]);
+        let blobs: Vec<_> = sel.objects.iter().filter(|(_, k)| *k == Kind::Blob).collect();
+        assert_eq!(blobs.len(), 1);
+        assert_eq!(sel.names.get(&blobs[0].0).map(String::as_str), Some("a.txt"));
+        assert!(sel.base_by_name.contains_key("a.txt"));
+    }
+
+    #[test]
+    fn nothing_is_sent_when_the_receiver_is_up_to_date() {
+        let r = repo("neg-none");
+        let a = commit_file(&r, "a.txt", "one\n", "first");
+        let sel = select(&r.store, &[a], &[a]).unwrap();
+        assert!(sel.is_empty());
+        let sel = select(&r.store, &[a], &[]).unwrap();
+        assert!(!sel.is_empty());
+    }
+
+    #[test]
+    fn unknown_haves_are_ignored_and_unknown_wants_are_errors() {
+        let r = repo("neg-unknown");
+        let a = commit_file(&r, "a.txt", "one\n", "first");
+        let ghost = Id([9; 32]);
+        assert_eq!(select(&r.store, &[a], &[ghost]).unwrap().commits, vec![a]);
+        assert!(select(&r.store, &[ghost], &[]).is_err());
+    }
+
+    #[test]
+    fn unrelated_histories_are_sent_in_full() {
+        let a_repo = repo("neg-unrel-a");
+        let a = commit_file(&a_repo, "x", "same\n", "a1");
+        let b = commit_file(&a_repo, "y", "other\n", "a2");
+        let sel = select(&a_repo.store, &[b], &[a]).unwrap();
+        assert_eq!(sel.commits, vec![b]);
+    }
+
+    #[test]
+    fn closure_includes_tips_and_all_ancestors() {
+        let r = repo("neg-closure");
+        let a = commit_file(&r, "a", "1\n", "1");
+        let b = commit_file(&r, "a", "2\n", "2");
+        let c = commit_file(&r, "a", "3\n", "3");
+        let set = commit_closure(&r.store, &[c]).unwrap();
+        assert_eq!(set.len(), 3);
+        assert!(set.contains(&a) && set.contains(&b));
+    }
+}
