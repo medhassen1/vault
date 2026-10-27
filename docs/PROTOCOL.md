@@ -66,7 +66,7 @@ the connection after reporting an error to a request it could not parse.
 | 11 | Bye | empty |
 
 `repo` is a path relative to the directory the server was started with.
-Components `.`, `..`, `.vault`, empty names with backslashes or NUL, and
+Components `.` and `..`, any `.vault` component, paths with backslashes or NUL, and
 symlinks that leave the root are all answered with `not found`.
 
 ## Negotiation
