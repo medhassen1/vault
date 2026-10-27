@@ -27,20 +27,31 @@ pub fn check_remote_ref(name: &str) -> Result<()> {
     let rest = name
         .strip_prefix("refs/heads/")
         .or_else(|| name.strip_prefix("refs/tags/"))
-        .ok_or_else(|| Error::invalid(format!("refusing to update {name:?}: only branches and tags can be pushed")))?;
+        .ok_or_else(|| {
+            Error::invalid(format!(
+                "refusing to update {name:?}: only branches and tags can be pushed"
+            ))
+        })?;
     check_ref_name(rest)
 }
 
 /// Verify, store and apply a push. Per-ref problems come back as results;
 /// a malformed pack fails the whole push.
-pub fn receive_push(repo: &Repo, updates: &[Update], objects: &[Unpacked]) -> Result<Vec<UpdateResult>> {
+pub fn receive_push(
+    repo: &Repo,
+    updates: &[Update],
+    objects: &[Unpacked],
+) -> Result<Vec<UpdateResult>> {
     thinpack::check_closed(&repo.store, objects)?;
     thinpack::store_all(&repo.store, objects)?;
     let _lock = LockFile::acquire(&repo.dir, LOCK_NAME, LOCK_WAIT)?;
     let mut results = Vec::with_capacity(updates.len());
     for u in updates {
         let error = apply_one(repo, u).err().map(|e| e.to_string());
-        results.push(UpdateResult { name: u.name.clone(), error });
+        results.push(UpdateResult {
+            name: u.name.clone(),
+            error,
+        });
     }
     Ok(results)
 }
@@ -56,10 +67,13 @@ fn apply_one(repo: &Repo, u: &Update) -> Result<()> {
     check_remote_ref(&u.name)?;
     let current = repo.read_ref(&u.name)?;
     if u.check_old && current != u.old {
-        return Err(Error::invalid("stale info: the remote ref changed since it was last fetched"));
+        return Err(Error::invalid(
+            "stale info: the remote ref changed since it was last fetched",
+        ));
     }
     let is_branch = u.name.starts_with("refs/heads/");
-    let checked_out = is_branch && current_branch(repo).is_some_and(|b| u.name == format!("refs/heads/{b}"));
+    let checked_out =
+        is_branch && current_branch(repo).is_some_and(|b| u.name == format!("refs/heads/{b}"));
 
     let Some(new) = u.new else {
         if current.is_none() {
@@ -83,10 +97,15 @@ fn apply_one(repo: &Repo, u: &Update) -> Result<()> {
     if let Some(cur) = current {
         if !u.force {
             if !is_branch {
-                return Err(Error::invalid(format!("tag {} already exists; use force to move it", u.name)));
+                return Err(Error::invalid(format!(
+                    "tag {} already exists; use force to move it",
+                    u.name
+                )));
             }
             if !history::is_ancestor(repo, &cur, &new)? {
-                return Err(Error::invalid("non-fast-forward: fetch and integrate the remote changes first"));
+                return Err(Error::invalid(
+                    "non-fast-forward: fetch and integrate the remote changes first",
+                ));
             }
         }
     }
@@ -123,12 +142,19 @@ mod tests {
     use crate::thinpack::Limits;
 
     fn up(name: &str, old: Option<Id>, new: Option<Id>) -> Update {
-        Update { name: name.into(), old, new, force: false, check_old: false }
+        Update {
+            name: name.into(),
+            old,
+            new,
+            force: false,
+            check_old: false,
+        }
     }
 
     /// Objects of `tip` (minus what `have` covers) ready to receive.
     fn pack(from: &Repo, to: &Repo, tip: Id, have: &[Id]) -> Vec<Unpacked> {
-        let built = thinpack::build(&from.store, &select(&from.store, &[tip], have).unwrap()).unwrap();
+        let built =
+            thinpack::build(&from.store, &select(&from.store, &[tip], have).unwrap()).unwrap();
         thinpack::parse(&to.store, &built.bytes, built.objects, &Limits::default()).unwrap()
     }
 
@@ -148,10 +174,20 @@ mod tests {
         let c1 = commit_file(&client, "f", "1\n", "1");
         let c2 = commit_file(&client, "f", "2\n", "2");
         let s = server("rcv-ff-s");
-        let res = receive_push(&s, &[up("refs/heads/main", None, Some(c1))], &pack(&client, &s, c1, &[])).unwrap();
+        let res = receive_push(
+            &s,
+            &[up("refs/heads/main", None, Some(c1))],
+            &pack(&client, &s, c1, &[]),
+        )
+        .unwrap();
         assert_eq!(res[0].error, None);
         assert_eq!(s.read_ref("refs/heads/main").unwrap(), Some(c1));
-        let res = receive_push(&s, &[up("refs/heads/main", Some(c1), Some(c2))], &pack(&client, &s, c2, &[c1])).unwrap();
+        let res = receive_push(
+            &s,
+            &[up("refs/heads/main", Some(c1), Some(c2))],
+            &pack(&client, &s, c2, &[c1]),
+        )
+        .unwrap();
         assert_eq!(res[0].error, None);
         assert_eq!(s.read_ref("refs/heads/main").unwrap(), Some(c2));
         assert!(!s.dir.join(LOCK_NAME).exists());
@@ -166,21 +202,30 @@ mod tests {
         let theirs = commit_file(&s, "g", "theirs\n", "theirs");
         s.write_ref("refs/heads/main", &theirs).unwrap();
         let objs = pack(&client, &s, mine, &[]);
-        let res = receive_push(&s, &[up("refs/heads/main", Some(theirs), Some(mine))], &objs).unwrap();
+        let res = receive_push(
+            &s,
+            &[up("refs/heads/main", Some(theirs), Some(mine))],
+            &objs,
+        )
+        .unwrap();
         assert!(err_of(&res[0]).contains("non-fast-forward"), "{:?}", res[0]);
         assert_eq!(s.read_ref("refs/heads/main").unwrap(), Some(theirs));
 
         let mut forced = up("refs/heads/main", Some(theirs), Some(mine));
         forced.force = true;
         forced.check_old = true;
-        assert_eq!(receive_push(&s, &[forced.clone()], &[]).unwrap()[0].error, None);
+        assert_eq!(
+            receive_push(&s, &[forced.clone()], &[]).unwrap()[0].error,
+            None
+        );
         assert_eq!(s.read_ref("refs/heads/main").unwrap(), Some(mine));
 
         // The lease now fails because the ref is no longer at `theirs`.
         let res = receive_push(&s, &[forced], &[]).unwrap();
         assert!(err_of(&res[0]).contains("stale"), "{:?}", res[0]);
 
-        let res = receive_push(&s, &[up("refs/heads/ghost", None, Some(Id([4; 32])))], &[]).unwrap();
+        let res =
+            receive_push(&s, &[up("refs/heads/ghost", None, Some(Id([4; 32])))], &[]).unwrap();
         assert!(err_of(&res[0]).contains("not found"), "{:?}", res[0]);
         let _ = base;
     }
@@ -203,7 +248,11 @@ mod tests {
         ];
         let res = receive_push(&s, &updates, &objs).unwrap();
         for i in 0..4 {
-            assert!(res[i].error.is_some(), "update {i} should fail: {:?}", res[i]);
+            assert!(
+                res[i].error.is_some(),
+                "update {i} should fail: {:?}",
+                res[i]
+            );
         }
         assert_eq!(res[4].error, None);
         assert!(err_of(&res[5]).contains("already exists"), "{:?}", res[5]);
@@ -219,9 +268,22 @@ mod tests {
         let objs = pack(&client, &s, c1, &[]);
         receive_push(&s, &[up("refs/heads/topic", None, Some(c1))], &objs).unwrap();
         s.write_ref("refs/heads/parking", &c1).unwrap();
-        let res = receive_push(&s, &[up("refs/heads/topic", None, None), up("refs/heads/parking", None, None), up("refs/heads/none", None, None)], &[]).unwrap();
+        let res = receive_push(
+            &s,
+            &[
+                up("refs/heads/topic", None, None),
+                up("refs/heads/parking", None, None),
+                up("refs/heads/none", None, None),
+            ],
+            &[],
+        )
+        .unwrap();
         assert_eq!(res[0].error, None);
-        assert!(err_of(&res[1]).contains("checked-out") || err_of(&res[1]).contains("refusing"), "{:?}", res[1]);
+        assert!(
+            err_of(&res[1]).contains("checked-out") || err_of(&res[1]).contains("refusing"),
+            "{:?}",
+            res[1]
+        );
         assert!(res[2].error.is_some());
         assert!(s.read_ref("refs/heads/topic").unwrap().is_none());
     }
@@ -236,7 +298,8 @@ mod tests {
         let res = receive_push(&s, &[up("refs/heads/main", None, Some(c1))], &objs).unwrap();
         assert!(err_of(&res[0]).contains("checked-out"), "{:?}", res[0]);
 
-        s.config_set("receive.denyCurrentBranch", "updateInstead").unwrap();
+        s.config_set("receive.denyCurrentBranch", "updateInstead")
+            .unwrap();
         let res = receive_push(&s, &[up("refs/heads/main", None, Some(c1))], &[]).unwrap();
         assert_eq!(res[0].error, None, "{:?}", res[0]);
         assert_eq!(crate::testutil::read(&s, "f"), "1\n");
@@ -260,11 +323,18 @@ mod tests {
         commit_file(&client, "f", "1\n", "1");
         let c2 = commit_file(&client, "f", "2\n", "2");
         let s = server("rcv-open-s");
-        let sel = crate::negotiate::Selection { commits: vec![c2], ..Default::default() };
+        let sel = crate::negotiate::Selection {
+            commits: vec![c2],
+            ..Default::default()
+        };
         let built = thinpack::build(&client.store, &sel).unwrap();
-        let objs = thinpack::parse(&s.store, &built.bytes, built.objects, &Limits::default()).unwrap();
+        let objs =
+            thinpack::parse(&s.store, &built.bytes, built.objects, &Limits::default()).unwrap();
         assert!(receive_push(&s, &[up("refs/heads/x", None, Some(c2))], &objs).is_err());
-        assert!(!s.store.contains(&c2), "nothing may be stored from a pack that is not closed");
+        assert!(
+            !s.store.contains(&c2),
+            "nothing may be stored from a pack that is not closed"
+        );
         let _ = raw_commit;
     }
 
@@ -273,7 +343,15 @@ mod tests {
         for ok in ["refs/heads/main", "refs/heads/feature/x", "refs/tags/v1.0"] {
             check_remote_ref(ok).unwrap();
         }
-        for bad in ["main", "refs/heads/", "refs/heads/a..b", "refs/heads/-x", "refs/other/x", "refs/heads/x.lock", "../x"] {
+        for bad in [
+            "main",
+            "refs/heads/",
+            "refs/heads/a..b",
+            "refs/heads/-x",
+            "refs/other/x",
+            "refs/heads/x.lock",
+            "../x",
+        ] {
             assert!(check_remote_ref(bad).is_err(), "{bad}");
         }
     }

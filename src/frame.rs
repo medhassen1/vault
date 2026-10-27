@@ -52,7 +52,9 @@ pub fn write_frame(w: &mut dyn Write, kind: u8, payload: &[u8]) -> Result<()> {
 
 fn read_exact_or_protocol(r: &mut dyn Read, buf: &mut [u8], what: &str) -> Result<()> {
     r.read_exact(buf).map_err(|e| match e.kind() {
-        std::io::ErrorKind::UnexpectedEof => Error::protocol(format!("connection closed while reading {what}")),
+        std::io::ErrorKind::UnexpectedEof => {
+            Error::protocol(format!("connection closed while reading {what}"))
+        }
         _ => Error::Io(e),
     })
 }
@@ -76,7 +78,9 @@ pub fn read_frame(r: &mut dyn Read, max: usize) -> Result<Option<Frame>> {
         return Err(Error::protocol("empty frame"));
     }
     if n > max {
-        return Err(Error::protocol(format!("frame of {n} bytes exceeds the {max} byte limit")));
+        return Err(Error::protocol(format!(
+            "frame of {n} bytes exceeds the {max} byte limit"
+        )));
     }
     let mut body = vec![0u8; n];
     read_exact_or_protocol(r, &mut body, "a frame body")?;
@@ -102,8 +106,21 @@ mod tests {
         write_frame(&mut buf, 2, b"").unwrap();
         write_frame(&mut buf, 255, &[0u8; 1000]).unwrap();
         let mut r = Cursor::new(buf);
-        assert_eq!(read_frame(&mut r, MAX_FRAME).unwrap().unwrap(), Frame { kind: 1, payload: b"hello".to_vec() });
-        assert_eq!(read_frame(&mut r, MAX_FRAME).unwrap().unwrap().payload.len(), 0);
+        assert_eq!(
+            read_frame(&mut r, MAX_FRAME).unwrap().unwrap(),
+            Frame {
+                kind: 1,
+                payload: b"hello".to_vec()
+            }
+        );
+        assert_eq!(
+            read_frame(&mut r, MAX_FRAME)
+                .unwrap()
+                .unwrap()
+                .payload
+                .len(),
+            0
+        );
         assert_eq!(read_frame(&mut r, MAX_FRAME).unwrap().unwrap().kind, 255);
         assert_eq!(read_frame(&mut r, MAX_FRAME).unwrap(), None);
     }
@@ -129,7 +146,7 @@ mod tests {
         huge.extend_from_slice(&u32::MAX.to_be_bytes());
         assert!(read_frame(&mut Cursor::new(huge), MAX_FRAME).is_err());
         assert!(read_frame(&mut Cursor::new(0u32.to_be_bytes().to_vec()), MAX_FRAME).is_err());
-        let big = encode(1, &vec![0u8; 100]);
+        let big = encode(1, &[0u8; 100]);
         assert!(read_frame(&mut Cursor::new(big), 50).is_err());
     }
 }
