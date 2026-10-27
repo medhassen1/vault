@@ -168,6 +168,21 @@ impl Repo {
         self.list_refs("tags")
     }
 
+    /// Remote-tracking branches as `("origin/main", id)`.
+    pub fn remote_refs(&self) -> Result<Vec<(String, Id)>> {
+        self.list_refs("remotes")
+    }
+
+    /// Remote-tracking branches of one remote as `("main", id)`.
+    pub fn tracking_refs(&self, remote: &str) -> Result<Vec<(String, Id)>> {
+        let prefix = format!("{remote}/");
+        Ok(self
+            .list_refs("remotes")?
+            .into_iter()
+            .filter_map(|(n, id)| n.strip_prefix(&prefix).map(|b| (b.to_string(), id)))
+            .collect())
+    }
+
     /// The commit HEAD points at, or `None` on an unborn branch.
     pub fn head_commit(&self) -> Result<Option<Id>> {
         match self.head()? {
@@ -263,6 +278,9 @@ impl Repo {
             return Ok(id);
         }
         if let Some(id) = self.read_ref(&format!("refs/tags/{base}")).ok().flatten() {
+            return Ok(id);
+        }
+        if let Some(id) = self.read_ref(&format!("refs/remotes/{base}")).ok().flatten() {
             return Ok(id);
         }
         if base.len() == 64 {
@@ -364,5 +382,33 @@ mod tests {
     fn unborn_head_does_not_resolve() {
         let repo = Repo::init(&temp_dir("refs-unborn")).unwrap();
         assert!(repo.resolve("HEAD").is_err());
+    }
+}
+
+#[cfg(test)]
+mod remote_ref_tests {
+    use crate::testutil::{commit_file, repo};
+
+    #[test]
+    fn tracking_refs_are_listed_resolved_and_kept_by_gc() {
+        let r = repo("remote-refs");
+        let a = commit_file(&r, "f", "1\n", "1");
+        let b = commit_file(&r, "f", "2\n", "2");
+        r.write_ref("refs/remotes/origin/main", &a).unwrap();
+        r.write_ref("refs/remotes/origin/feature/x", &b).unwrap();
+        r.write_ref("refs/remotes/other/main", &b).unwrap();
+        assert_eq!(r.remote_refs().unwrap().len(), 3);
+        let t = r.tracking_refs("origin").unwrap();
+        assert_eq!(t, vec![("feature/x".to_string(), b), ("main".to_string(), a)]);
+        assert_eq!(r.resolve("origin/main").unwrap(), a);
+        assert_eq!(r.resolve("origin/feature/x").unwrap(), b);
+        assert!(r.resolve("origin/nope").is_err());
+        assert!(crate::reach::roots(&r).unwrap().contains(&a));
+        // A commit only reachable through a tracking ref must survive gc.
+        r.write_ref("refs/heads/main", &b).unwrap();
+        r.delete_ref("refs/remotes/other/main").unwrap();
+        r.delete_ref("refs/remotes/origin/feature/x").unwrap();
+        assert_eq!(r.tracking_refs("origin").unwrap().len(), 1);
+        assert!(!r.dir.join("refs/remotes/origin/feature").exists());
     }
 }

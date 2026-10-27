@@ -64,6 +64,9 @@ pub fn roots(repo: &Repo) -> Result<Vec<Id>> {
     for (_, id) in repo.tags()? {
         ids.push(id);
     }
+    for (_, id) in repo.remote_refs()? {
+        ids.push(id);
+    }
     if let Some(id) = repo.head_commit()? {
         ids.push(id);
     }

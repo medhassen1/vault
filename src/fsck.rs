@@ -147,6 +147,11 @@ pub fn fsck(repo: &Repo) -> Result<FsckReport> {
             .into_iter()
             .map(|(n, id)| (format!("refs/tags/{n}"), id)),
     );
+    tips.extend(
+        repo.remote_refs()?
+            .into_iter()
+            .map(|(n, id)| (format!("refs/remotes/{n}"), id)),
+    );
     for (name, id) in tips {
         match store.read(&id) {
             Ok((Kind::Commit, _)) => {}
