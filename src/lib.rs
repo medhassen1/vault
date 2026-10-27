@@ -53,6 +53,7 @@ pub mod reach;
 pub mod rebase;
 pub mod reflog;
 pub mod refs;
+pub mod remote;
 pub mod rename;
 pub mod repack;
 pub mod repo;
