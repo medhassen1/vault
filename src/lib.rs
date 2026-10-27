@@ -82,6 +82,7 @@ pub mod thinpack;
 pub mod timefmt;
 pub mod tree;
 pub mod treemerge;
+pub mod upstream;
 pub mod wire;
 pub mod worktree;
 
