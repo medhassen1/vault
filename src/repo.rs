@@ -118,6 +118,23 @@ impl Repo {
         Ok(())
     }
 
+    /// Remove every entry whose key equals `key` or starts with `prefix`
+    /// (pass `None` to match by exact key only). Returns how many went.
+    pub fn config_unset(&self, key: &str, prefix: Option<&str>) -> Result<usize> {
+        let entries = self.read_config();
+        let before = entries.len();
+        let kept: Vec<_> = entries
+            .into_iter()
+            .filter(|(k, _)| k != key && !prefix.is_some_and(|p| k.starts_with(p)))
+            .collect();
+        let removed = before - kept.len();
+        if removed > 0 {
+            let text: String = kept.iter().map(|(k, v)| format!("{k} = {v}\n")).collect();
+            fs::write(self.config_path(), text)?;
+        }
+        Ok(removed)
+    }
+
     pub fn config_list(&self) -> Vec<(String, String)> {
         self.read_config()
     }
@@ -194,5 +211,23 @@ mod tests {
         assert_eq!(repo.config_list().len(), 2);
         assert!(repo.config_set("bad key", "v").is_err());
         assert!(repo.config_set("k", "line\nbreak").is_err());
+    }
+}
+
+#[cfg(test)]
+mod config_unset_tests {
+    use crate::testutil::repo;
+
+    #[test]
+    fn unset_removes_exact_keys_and_prefixes() {
+        let r = repo("cfg-unset");
+        r.config_set("remote.origin.url", "u").unwrap();
+        r.config_set("remote.origin.token", "t").unwrap();
+        r.config_set("remote.other.url", "o").unwrap();
+        assert_eq!(r.config_unset("remote.other.url", None).unwrap(), 1);
+        assert_eq!(r.config_unset("x", Some("remote.origin.")).unwrap(), 2);
+        assert_eq!(r.config_unset("missing", None).unwrap(), 0);
+        assert!(r.config_get("remote.origin.url").is_none());
+        assert_eq!(r.config_get("user.name").as_deref(), Some("Test User"));
     }
 }
