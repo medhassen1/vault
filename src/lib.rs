@@ -53,6 +53,7 @@ pub mod proto;
 pub mod prune;
 pub mod reach;
 pub mod rebase;
+pub mod receive;
 pub mod reflog;
 pub mod refs;
 pub mod remote;
