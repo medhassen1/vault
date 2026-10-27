@@ -79,3 +79,55 @@ pub fn commit_file(dir: &Path, rel: &str, content: &str, msg: &str) {
     vault(dir, &["add", "."]).ok();
     vault(dir, &["commit", "-m", msg]).ok();
 }
+
+/// A `vault serve` child process that is killed when dropped.
+pub struct Server {
+    child: std::process::Child,
+    pub url_base: String,
+}
+
+impl Server {
+    /// Serve `root` on a free local port. Extra arguments go to `serve`.
+    pub fn start(root: &Path, extra: &[&str]) -> Server {
+        let port_file = root.join(".port");
+        let _ = fs::remove_file(&port_file);
+        let child = Command::new(env!("CARGO_BIN_EXE_vault"))
+            .current_dir(root)
+            .args([
+                "serve",
+                "--addr",
+                "127.0.0.1:0",
+                "--port-file",
+                ".port",
+                "--quiet",
+            ])
+            .args(extra)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("start vault serve");
+        for _ in 0..200 {
+            if let Ok(text) = fs::read_to_string(&port_file) {
+                if text.ends_with('\n') {
+                    return Server {
+                        child,
+                        url_base: format!("vault://{}", text.trim()),
+                    };
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        panic!("vault serve did not report a port");
+    }
+
+    pub fn url(&self, path: &str) -> String {
+        format!("{}/{}", self.url_base, path)
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
