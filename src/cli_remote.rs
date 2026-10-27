@@ -37,12 +37,50 @@ pub fn cmd_remote(rest: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
             Url::parse(url)?;
             Ok(repo.config_set(&format!("remote.{name}.url"), url)?)
         }
+        [cmd, old, new] if cmd == "rename" => Ok(repo.remote_rename(old, new)?),
+        [cmd, name] if cmd == "show" => remote_show(&repo, name, out),
         [cmd, name] if cmd == "get-url" => {
             writeln!(out, "{}", repo.remote_get(name)?.url)?;
             Ok(())
         }
-        _ => Err(usage("remote takes `add <name> <url>`, `remove <name>`, `set-url <name> <url>`, `get-url <name>` or nothing")),
+        _ => Err(usage(
+            "remote takes `add <name> <url>`, `remove <name>`, `rename <old> <new>`, `set-url <name> <url>`, \
+             `get-url <name>`, `show <name>` or nothing",
+        )),
     }
+}
+
+/// Ask the remote what it has and compare with our tracking branches.
+fn remote_show(repo: &Repo, name: &str, out: &mut dyn Write) -> Outcome {
+    let r = repo.remote_get(name)?;
+    let url = Url::parse(&r.url)?;
+    let mut client = Client::connect(&url, &repo.remote_token(name), Duration::from_secs(10))?;
+    let refs = client.list_refs()?;
+    client.close();
+    writeln!(out, "* remote {name}")?;
+    writeln!(out, "  URL: {}", r.url)?;
+    writeln!(
+        out,
+        "  HEAD branch: {}",
+        refs.head.as_deref().unwrap_or("(unknown)")
+    )?;
+    writeln!(out, "  Remote branches:")?;
+    let mut branches: Vec<(&str, crate::id::Id)> = refs.branches().collect();
+    branches.sort();
+    for (b, id) in branches {
+        let state = match repo.read_ref(&format!("refs/remotes/{name}/{b}"))? {
+            Some(t) if t == id => "tracked",
+            Some(_) => "tracked (out of date; run fetch)",
+            None => "new (next fetch will store it)",
+        };
+        writeln!(out, "    {b:<20} {state}")?;
+    }
+    for (b, _) in repo.tracking_refs(name)? {
+        if refs.get(&format!("refs/heads/{b}")).is_none() {
+            writeln!(out, "    {b:<20} stale (run fetch --prune)")?;
+        }
+    }
+    Ok(())
 }
 
 /// The remote to use when the command line does not name one.

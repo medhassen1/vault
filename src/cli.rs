@@ -72,8 +72,8 @@ Remotes:
                                   copy a remote repository and check it out
   remote [-v]                     list remotes
   remote add <name> <url>         register a remote (vault://host[:port]/path)
-  remote (remove|set-url|get-url) <name> [url]
-  fetch [--prune] [--no-tags] [remote]
+  remote (remove|rename|set-url|get-url|show) <name> [arg]
+  fetch [--all] [--prune] [--no-tags] [remote]
                                   download branches and tags into origin/* refs
   pull [--ff-only|--rebase] [remote [branch]]
                                   fetch, then merge or rebase the upstream branch
