@@ -222,3 +222,111 @@ pub fn store_all(store: &Store, objects: &[Unpacked]) -> Result<usize> {
     }
     Ok(fresh)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::negotiate::select;
+    use crate::testutil::{commit_file, repo};
+
+    fn big(n: usize, tweak: usize) -> String {
+        (0..n).map(|i| format!("line {i} {}\n", if i == tweak { "changed" } else { "same" })).collect()
+    }
+
+    #[test]
+    fn a_full_pack_recreates_history_in_an_empty_store() {
+        let a = repo("tp-full-a");
+        commit_file(&a, "x.txt", "one\n", "1");
+        let tip = commit_file(&a, "y.txt", "two\n", "2");
+        let sel = select(&a.store, &[tip], &[]).unwrap();
+        let built = build(&a.store, &sel).unwrap();
+        assert_eq!(built.objects as usize, sel.len());
+        let b = repo("tp-full-b");
+        let objs = parse(&b.store, &built.bytes, built.objects, &Limits::default()).unwrap();
+        check_closed(&b.store, &objs).unwrap();
+        assert_eq!(store_all(&b.store, &objs).unwrap(), objs.len());
+        assert_eq!(store_all(&b.store, &objs).unwrap(), 0);
+        let w = crate::reach::walk(&b.store, &[tip]);
+        assert!(w.missing.is_empty() && w.unreadable.is_empty());
+        assert_eq!(w.reachable.len(), crate::reach::walk(&a.store, &[tip]).reachable.len());
+    }
+
+    #[test]
+    fn a_changed_file_travels_as_a_small_delta_against_a_known_base() {
+        let a = repo("tp-delta-a");
+        let c1 = commit_file(&a, "big.txt", &big(2000, 5), "1");
+        let c2 = commit_file(&a, "big.txt", &big(2000, 1500), "2");
+        // The receiver already has c1.
+        let b = repo("tp-delta-b");
+        let first = build(&a.store, &select(&a.store, &[c1], &[]).unwrap()).unwrap();
+        let o = parse(&b.store, &first.bytes, first.objects, &Limits::default()).unwrap();
+        store_all(&b.store, &o).unwrap();
+
+        let sel = select(&a.store, &[c2], &[c1]).unwrap();
+        let thin = build(&a.store, &sel).unwrap();
+        assert_eq!(thin.deltas, 1);
+        let full_blob = a.store.read_kind(&sel.objects.iter().find(|(_, k)| *k == Kind::Blob).unwrap().0, Kind::Blob).unwrap();
+        assert!(thin.bytes.len() < full_blob.len() / 4, "{} vs {}", thin.bytes.len(), full_blob.len());
+        let objs = parse(&b.store, &thin.bytes, thin.objects, &Limits::default()).unwrap();
+        check_closed(&b.store, &objs).unwrap();
+        store_all(&b.store, &objs).unwrap();
+        assert_eq!(b.store.read_kind(&objs.iter().find(|u| u.kind == Kind::Blob).unwrap().id, Kind::Blob).unwrap(), full_blob);
+    }
+
+    #[test]
+    fn a_thin_pack_is_refused_by_a_receiver_that_lacks_the_base() {
+        let a = repo("tp-nobase-a");
+        let c1 = commit_file(&a, "big.txt", &big(2000, 5), "1");
+        let c2 = commit_file(&a, "big.txt", &big(2000, 1500), "2");
+        let thin = build(&a.store, &select(&a.store, &[c2], &[c1]).unwrap()).unwrap();
+        let stranger = repo("tp-nobase-b");
+        let err = parse(&stranger.store, &thin.bytes, thin.objects, &Limits::default()).unwrap_err();
+        assert!(matches!(err, Error::Protocol(_)), "{err}");
+    }
+
+    #[test]
+    fn every_single_byte_corruption_is_caught() {
+        let a = repo("tp-corrupt-a");
+        let tip = commit_file(&a, "f.txt", "some content\n", "1");
+        let built = build(&a.store, &select(&a.store, &[tip], &[]).unwrap()).unwrap();
+        let b = repo("tp-corrupt-b");
+        for i in 0..built.bytes.len() {
+            let mut bad = built.bytes.clone();
+            bad[i] ^= 0x21;
+            let got = parse(&b.store, &bad, built.objects, &Limits::default());
+            assert!(got.is_err(), "flip at byte {i} was accepted");
+        }
+        for cut in 0..built.bytes.len() {
+            assert!(parse(&b.store, &built.bytes[..cut], built.objects, &Limits::default()).is_err(), "cut {cut}");
+        }
+    }
+
+    #[test]
+    fn declared_count_and_limits_are_enforced() {
+        let a = repo("tp-limits");
+        let tip = commit_file(&a, "f.txt", "x\n", "1");
+        let built = build(&a.store, &select(&a.store, &[tip], &[]).unwrap()).unwrap();
+        assert!(parse(&a.store, &built.bytes, built.objects + 1, &Limits::default()).is_err());
+        let tiny = Limits { max_objects: 1, max_object_bytes: MAX_OBJECT };
+        assert!(parse(&a.store, &built.bytes, built.objects, &tiny).is_err());
+        let small = Limits { max_objects: 100, max_object_bytes: 1 };
+        assert!(parse(&a.store, &built.bytes, built.objects, &small).is_err());
+        let mut trailing = built.bytes.clone();
+        trailing.push(0);
+        assert!(parse(&a.store, &trailing, built.objects, &Limits::default()).is_err());
+    }
+
+    #[test]
+    fn a_commit_with_a_missing_parent_or_tree_is_not_closed() {
+        let a = repo("tp-closed-a");
+        let c1 = commit_file(&a, "f", "1\n", "1");
+        let c2 = commit_file(&a, "f", "2\n", "2");
+        // Send only the newest commit and nothing else.
+        let sel = Selection { commits: vec![c2], ..Selection::default() };
+        let built = build(&a.store, &sel).unwrap();
+        let b = repo("tp-closed-b");
+        let objs = parse(&b.store, &built.bytes, built.objects, &Limits::default()).unwrap();
+        assert!(check_closed(&b.store, &objs).is_err());
+        let _ = c1;
+    }
+}
