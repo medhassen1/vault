@@ -71,6 +71,8 @@ pub mod status;
 pub mod store;
 pub mod switch;
 #[cfg(test)]
+pub(crate) mod testnet;
+#[cfg(test)]
 pub(crate) mod testutil;
 pub mod thinpack;
 pub mod timefmt;
