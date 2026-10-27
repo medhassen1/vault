@@ -45,6 +45,13 @@ impl Writer {
         self.bytes(v.as_bytes())
     }
 
+    /// A blob with a 64-bit length, for payloads that may exceed `MAX_FIELD`.
+    pub fn blob(&mut self, v: &[u8]) -> &mut Self {
+        self.u64(v.len() as u64);
+        self.buf.extend_from_slice(v);
+        self
+    }
+
     pub fn id(&mut self, v: &Id) -> &mut Self {
         self.buf.extend_from_slice(&v.0);
         self
@@ -112,6 +119,15 @@ impl<'a> Reader<'a> {
             return Err(Error::protocol(format!("field of {n} bytes is too large")));
         }
         self.take(n, "a byte string")
+    }
+
+    /// Read a blob written with `Writer::blob`, refusing more than `max` bytes.
+    pub fn blob(&mut self, max: usize) -> Result<&'a [u8]> {
+        let n = self.u64()?;
+        if n > max as u64 {
+            return Err(Error::protocol(format!("blob of {n} bytes exceeds the {max} byte limit")));
+        }
+        self.take(n as usize, "a blob")
     }
 
     pub fn str(&mut self) -> Result<&'a str> {
@@ -198,6 +214,19 @@ mod tests {
         w.u32(10).u8(1);
         let data = w.finish();
         assert!(Reader::new(&data).bytes().is_err());
+    }
+
+    #[test]
+    fn blobs_use_a_64_bit_length_and_an_explicit_limit() {
+        let mut w = Writer::new();
+        w.blob(&[5; 100]);
+        let data = w.finish();
+        assert_eq!(Reader::new(&data).blob(100).unwrap().len(), 100);
+        assert!(Reader::new(&data).blob(99).is_err());
+        assert!(Reader::new(&data[..50]).blob(1000).is_err());
+        let mut w = Writer::new();
+        w.u64(u64::MAX);
+        assert!(Reader::new(&w.finish()).blob(usize::MAX).is_err());
     }
 
     #[test]
