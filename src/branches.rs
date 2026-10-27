@@ -26,6 +26,53 @@ pub fn list_branches(repo: &Repo, out: &mut dyn Write) -> Result<()> {
     Ok(())
 }
 
+/// `branch -v`: tip, subject and, when set, the upstream and how far apart.
+pub fn list_branches_verbose(repo: &Repo, out: &mut dyn Write) -> Result<()> {
+    let head = repo.head()?;
+    let width = repo
+        .branches()?
+        .iter()
+        .map(|(n, _)| n.len())
+        .max()
+        .unwrap_or(0);
+    for (name, tip) in repo.branches()? {
+        let current = head == Head::Branch(name.clone());
+        let subject = repo
+            .read_commit(&tip)?
+            .message
+            .lines()
+            .next()
+            .unwrap_or("")
+            .to_string();
+        let mut line = format!(
+            "{} {name:<width$} {} {subject}",
+            if current { '*' } else { ' ' },
+            tip.short(8)
+        );
+        if let Some((up, rel)) = crate::upstream::relation(repo, &name)? {
+            use crate::upstream::Relation::*;
+            let state = match rel {
+                UpToDate => String::new(),
+                Ahead(n) => format!(": ahead {n}"),
+                Behind(n) => format!(": behind {n}"),
+                Diverged { ahead, behind } => format!(": ahead {ahead}, behind {behind}"),
+                Gone => ": gone".to_string(),
+            };
+            line.push_str(&format!(" [{}{state}]", up.name()));
+        }
+        writeln!(out, "{line}")?;
+    }
+    Ok(())
+}
+
+/// `branch -r`: remote-tracking branches.
+pub fn list_remote_branches(repo: &Repo, out: &mut dyn Write) -> Result<()> {
+    for (name, _) in repo.remote_refs()? {
+        writeln!(out, "  {name}")?;
+    }
+    Ok(())
+}
+
 /// List only branches whose tip is (`merged`) or is not (`!merged`) already
 /// contained in `target`; branches without commits are skipped.
 pub fn list_branches_by_merge(

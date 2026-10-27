@@ -551,8 +551,54 @@ fn cmd_cat_file(rest: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
 }
 
 fn cmd_branch(rest: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
-    let p = parse(rest, &[], &["-d", "-D", "-l", "--merged", "--no-merged"])?;
+    let p = parse(
+        rest,
+        &["-u", "--set-upstream-to"],
+        &[
+            "-d",
+            "-D",
+            "-l",
+            "--merged",
+            "--no-merged",
+            "-v",
+            "-vv",
+            "-r",
+            "--remotes",
+            "--unset-upstream",
+        ],
+    )?;
     let repo = open(cwd)?;
+    if let Some(spec) = p.value("-u").or_else(|| p.value("--set-upstream-to")) {
+        let branch = match p.positional.first() {
+            Some(b) => b.clone(),
+            None => match repo.head()? {
+                crate::refs::Head::Branch(b) => b,
+                _ => return Err(usage("not on a branch; name the branch to configure")),
+            },
+        };
+        let up = crate::upstream::set_upstream(&repo, &branch, spec)?;
+        return Ok(writeln!(
+            out,
+            "branch {branch} set up to track {}.",
+            up.name()
+        )?);
+    }
+    if p.flag("--unset-upstream") {
+        let branch = match p.positional.first() {
+            Some(b) => b.clone(),
+            None => match repo.head()? {
+                crate::refs::Head::Branch(b) => b,
+                _ => return Err(usage("not on a branch; name the branch to configure")),
+            },
+        };
+        return Ok(crate::upstream::unset_upstream(&repo, &branch)?);
+    }
+    if p.flag("-r") || p.flag("--remotes") {
+        return Ok(branches::list_remote_branches(&repo, out)?);
+    }
+    if (p.flag("-v") || p.flag("-vv")) && p.positional.is_empty() {
+        return Ok(branches::list_branches_verbose(&repo, out)?);
+    }
     if p.flag("--merged") || p.flag("--no-merged") {
         if p.flag("--merged") && p.flag("--no-merged") {
             return Err(usage("--merged and --no-merged cannot be combined"));
