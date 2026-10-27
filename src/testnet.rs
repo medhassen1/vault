@@ -1,6 +1,5 @@
 //! A running server over a scratch directory, for unit tests.
 
-use std::path::PathBuf;
 use std::time::Duration;
 
 use crate::remote::Url;
@@ -11,7 +10,6 @@ use crate::store::temp_dir;
 /// A server on 127.0.0.1 serving `<root>/proj`. The served repository has
 /// an unborn `parking` branch checked out so pushes to `main` are accepted.
 pub struct Net {
-    pub root: PathBuf,
     pub origin: Repo,
     pub server: Option<Server>,
 }
@@ -33,7 +31,6 @@ impl Net {
         o.addr = "127.0.0.1:0".into();
         tweak(&mut o);
         Net {
-            root,
             origin,
             server: Some(Server::start(o).unwrap()),
         }
