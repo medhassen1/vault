@@ -147,3 +147,66 @@ impl<'a> Reader<'a> {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn round_trips_every_field_type() {
+        let id = Id([7; 32]);
+        let mut w = Writer::new();
+        w.u8(9).u32(0xdead_beef).u64(u64::MAX - 3).str("héllo").bytes(&[1, 2, 3]);
+        w.id(&id).opt_id(Some(&id)).opt_id(None);
+        let data = w.finish();
+        let mut r = Reader::new(&data);
+        assert_eq!(r.u8().unwrap(), 9);
+        assert_eq!(r.u32().unwrap(), 0xdead_beef);
+        assert_eq!(r.u64().unwrap(), u64::MAX - 3);
+        assert_eq!(r.str().unwrap(), "héllo");
+        assert_eq!(r.bytes().unwrap(), &[1, 2, 3]);
+        assert_eq!(r.id().unwrap(), id);
+        assert_eq!(r.opt_id().unwrap(), Some(id));
+        assert_eq!(r.opt_id().unwrap(), None);
+        r.finish().unwrap();
+    }
+
+    #[test]
+    fn short_input_is_a_protocol_error_not_a_panic() {
+        for cut in 0..12 {
+            let mut w = Writer::new();
+            w.u32(5).u64(1);
+            let data = w.finish();
+            let mut r = Reader::new(&data[..cut]);
+            let a = r.u32();
+            let b = r.u64();
+            assert!(a.is_err() || b.is_err() || cut == 12, "cut {cut}");
+        }
+    }
+
+    #[test]
+    fn oversized_and_lying_lengths_are_rejected() {
+        let mut w = Writer::new();
+        w.u32(u32::MAX);
+        let data = w.finish();
+        assert!(matches!(Reader::new(&data).bytes(), Err(Error::Protocol(_))));
+        let mut w = Writer::new();
+        w.u32(1000);
+        let data = w.finish();
+        assert!(matches!(Reader::new(&data).count(32), Err(Error::Protocol(_))));
+        let mut w = Writer::new();
+        w.u32(10).u8(1);
+        let data = w.finish();
+        assert!(Reader::new(&data).bytes().is_err());
+    }
+
+    #[test]
+    fn invalid_utf8_and_markers_and_trailing_bytes() {
+        let mut w = Writer::new();
+        w.bytes(&[0xff, 0xfe]);
+        assert!(Reader::new(&w.finish()).str().is_err());
+        assert!(Reader::new(&[2]).opt_id().is_err());
+        let r = Reader::new(&[1, 2]);
+        assert!(r.finish().is_err());
+    }
+}
