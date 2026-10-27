@@ -105,16 +105,29 @@ fn default_remote(repo: &Repo) -> Result<String, Fail> {
 }
 
 pub fn cmd_fetch(rest: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
-    let p = parse(rest, &[], &["--prune", "-p", "--no-tags"])?;
+    let p = parse(rest, &[], &["--prune", "-p", "--no-tags", "-a"])?;
     let repo = open(cwd)?;
+    let opts = FetchOptions {
+        prune: p.flag("--prune") || p.flag("-p"),
+        no_tags: p.flag("--no-tags"),
+    };
+    if p.flag("-a") {
+        if !p.positional.is_empty() {
+            return Err(usage("fetch --all does not take a remote"));
+        }
+        let remotes = repo.remote_list();
+        if remotes.is_empty() {
+            return Err(Fail::Error(Error::invalid("no remote configured")));
+        }
+        for r in remotes {
+            fetch::fetch(&repo, &r.name, &opts, out)?;
+        }
+        return Ok(());
+    }
     let remote = match p.positional.as_slice() {
         [] => default_remote(&repo)?,
         [r] => r.clone(),
         _ => return Err(usage("fetch takes at most one remote")),
-    };
-    let opts = FetchOptions {
-        prune: p.flag("--prune") || p.flag("-p"),
-        no_tags: p.flag("--no-tags"),
     };
     fetch::fetch(&repo, &remote, &opts, out)?;
     Ok(())
@@ -337,4 +350,19 @@ pub fn cmd_serve(rest: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
         },
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clone_directories_are_derived_from_the_url() {
+        assert_eq!(default_dir("vault://host:4177/team/app"), "app");
+        assert_eq!(default_dir("vault://host:4177/team/app/"), "app");
+        assert_eq!(default_dir("vault://host:4177/app.vault"), "app");
+        assert_eq!(default_dir("vault://host:4177/"), "repo");
+        assert_eq!(default_dir("vault://host:4177"), "repo");
+        assert_eq!(default_dir("vault://host/x"), "x");
+    }
 }
