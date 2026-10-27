@@ -65,6 +65,7 @@ pub mod store;
 pub mod switch;
 #[cfg(test)]
 pub(crate) mod testutil;
+pub mod thinpack;
 pub mod timefmt;
 pub mod tree;
 pub mod treemerge;
