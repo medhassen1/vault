@@ -149,3 +149,50 @@ fn bad_input_gives_clear_errors() {
     assert_eq!(vault(&r, &["push", "-d"]).code, 2);
     write(&r, "f", "x");
 }
+
+#[test]
+fn upstream_tracking_shows_in_status_and_branch_listings() {
+    let (origin, server) = served("rem-upstream", &[]);
+    origin_commit(&origin);
+    let work = temp_dir("rem-upstream-w");
+    vault(&work, &["clone", &server.url("proj"), "w"]).ok();
+    let w = work.join("w");
+    assert!(vault(&w, &["status"])
+        .ok()
+        .contains("Your branch is up to date with 'origin/main'"));
+    commit_file(&w, "new.txt", "n\n", "local work");
+    let status = vault(&w, &["status"]).ok();
+    assert!(
+        status.contains("ahead of 'origin/main' by 1 commit."),
+        "{status}"
+    );
+    let verbose = vault(&w, &["branch", "-vv"]).ok();
+    assert!(
+        verbose.contains("[origin/main: ahead 1]") && verbose.contains("local work"),
+        "{verbose}"
+    );
+    assert!(vault(&w, &["branch", "-r"]).ok().contains("origin/main"));
+
+    vault(&w, &["push"]).ok();
+    assert!(vault(&w, &["status"])
+        .ok()
+        .contains("up to date with 'origin/main'"));
+    commit_file(&origin, "remote.txt", "r\n", "remote work");
+    vault(&w, &["fetch"]).ok();
+    assert!(vault(&w, &["status"])
+        .ok()
+        .contains("behind 'origin/main' by 1 commit, and can be fast-forwarded"));
+    commit_file(&w, "second.txt", "s\n", "more local");
+    assert!(vault(&w, &["status"]).ok().contains("have diverged"));
+
+    vault(&w, &["branch", "--unset-upstream"]).ok();
+    assert!(!vault(&w, &["status"]).ok().contains("origin/main"));
+    assert!(vault(&w, &["branch", "--unset-upstream"])
+        .fail()
+        .contains("no upstream"));
+    vault(&w, &["branch", "-u", "origin/main"]).ok();
+    assert!(vault(&w, &["status"]).ok().contains("diverged"));
+    assert!(vault(&w, &["branch", "-u", "origin/nope"])
+        .fail()
+        .contains("fetch first"));
+}
