@@ -3,6 +3,13 @@
 ## [Unreleased]
 
 ### Added
+- Remotes: a TCP protocol (checksummed frames, token authentication, thin packs of only the
+  missing objects with deltas), `serve`, `clone`, `fetch`, `push`, `pull`, `ls-remote` and
+  `remote add/remove/rename/set-url/get-url/show`.
+- Remote-tracking branches (`origin/main`), upstream tracking (`branch -u`, ahead/behind in `status`
+  and `branch -vv`, `branch -r`), `push --force-with-lease`, `--delete`, `--tags`, `--dry-run`.
+- Server safety: path restriction, read-only mode, connection limit, timeouts, graceful shutdown,
+  receive lock, refusal to update a checked-out branch unless `receive.denyCurrentBranch=updateInstead`.
 - SHA-256, hex encoding, an LZSS compressor and a UTC date formatter, all from scratch.
 - Loose, hash-verified object store with blobs, trees and commits.
 - Staging index, `.vaultignore` matching and a Myers line diff with unified and `--stat` output.
