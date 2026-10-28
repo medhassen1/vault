@@ -30,27 +30,67 @@ pub fn check_path(rel: &str) -> Result<()> {
     Ok(())
 }
 
+/// A path the walker passed over, and why.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Skipped {
+    pub path: String,
+    pub reason: &'static str,
+}
+
 /// All non-ignored regular files below `start` (a repo-relative directory, or
-/// empty for the root), as sorted repo-relative paths. Symlinks are skipped.
+/// empty for the root), as sorted repo-relative paths. Symlinks and files
+/// whose names Vault cannot represent are skipped.
 pub fn walk(repo: &Repo, ignore: &Ignore, start: &str) -> Result<Vec<String>> {
+    Ok(walk_report(repo, ignore, start)?.0)
+}
+
+/// As [`walk`], also reporting what was skipped (and why) so callers such
+/// as `add` can warn about it.
+pub fn walk_report(
+    repo: &Repo,
+    ignore: &Ignore,
+    start: &str,
+) -> Result<(Vec<String>, Vec<Skipped>)> {
     let mut out = Vec::new();
+    let mut skipped = Vec::new();
     let base = if start.is_empty() {
         repo.root.clone()
     } else {
         repo.root.join(start)
     };
-    walk_dir(&base, start, ignore, &mut out)?;
+    walk_dir(&base, start, ignore, &mut out, &mut skipped)?;
     out.sort();
-    Ok(out)
+    skipped.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok((out, skipped))
 }
 
-fn walk_dir(dir: &Path, rel: &str, ignore: &Ignore, out: &mut Vec<String>) -> Result<()> {
-    for entry in fs::read_dir(dir)? {
+fn walk_dir(
+    dir: &Path,
+    rel: &str,
+    ignore: &Ignore,
+    out: &mut Vec<String>,
+    skipped: &mut Vec<Skipped>,
+) -> Result<()> {
+    for entry in fs::read_dir(dir).map_err(|e| with_path(e, rel))? {
         let entry = entry?;
-        let name = entry
-            .file_name()
-            .into_string()
-            .map_err(|n| Error::invalid(format!("file name is not utf-8: {n:?}")))?;
+        let name = match entry.file_name().into_string() {
+            Ok(n) => n,
+            Err(n) => {
+                skipped.push(Skipped {
+                    path: format!(
+                        "{}{}",
+                        if rel.is_empty() {
+                            String::new()
+                        } else {
+                            format!("{rel}/")
+                        },
+                        n.to_string_lossy()
+                    ),
+                    reason: "the file name is not valid UTF-8",
+                });
+                continue;
+            }
+        };
         let path = if rel.is_empty() {
             name
         } else {
@@ -58,25 +98,43 @@ fn walk_dir(dir: &Path, rel: &str, ignore: &Ignore, out: &mut Vec<String>) -> Re
         };
         let ty = entry.file_type()?;
         if ty.is_symlink() {
-            continue;
-        }
-        if ty.is_dir() {
+            if !ignore.is_ignored(&path, false) {
+                skipped.push(Skipped {
+                    path,
+                    reason: "symbolic links are not supported",
+                });
+            }
+        } else if ty.is_dir() {
             if !ignore.is_ignored(&path, true) {
-                walk_dir(&entry.path(), &path, ignore, out)?;
+                walk_dir(&entry.path(), &path, ignore, out, skipped)?;
             }
         } else if ty.is_file() && !ignore.is_ignored(&path, false) {
-            check_path(&path)?;
-            out.push(path);
+            if check_path(&path).is_err() {
+                skipped.push(Skipped {
+                    path: path.escape_debug().to_string(),
+                    reason: "the file name contains a newline or NUL",
+                });
+            } else {
+                out.push(path);
+            }
         }
     }
     Ok(())
 }
 
+/// Add the path to an I/O error so the message says which file it was about.
+pub fn with_path(e: std::io::Error, rel: &str) -> Error {
+    if rel.is_empty() {
+        return Error::Io(e);
+    }
+    Error::Io(std::io::Error::new(e.kind(), format!("{rel}: {e}")))
+}
+
 /// Hash a working file as a blob without storing it.
 pub fn hash_file(repo: &Repo, rel: &str) -> Result<(Mode, Id)> {
     let path = repo.root.join(rel);
-    let meta = fs::metadata(&path)?;
-    let data = fs::read(&path)?;
+    let meta = fs::metadata(&path).map_err(|e| with_path(e, rel))?;
+    let data = fs::read(&path).map_err(|e| with_path(e, rel))?;
     Ok((mode_of(&meta), object::hash(Kind::Blob, &data)))
 }
 
@@ -107,7 +165,7 @@ pub fn repo_relative(repo: &Repo, cwd: &Path, arg: &str) -> Result<String> {
 }
 
 pub fn read_file(repo: &Repo, rel: &str) -> Result<Vec<u8>> {
-    Ok(fs::read(repo.root.join(rel))?)
+    fs::read(repo.root.join(rel)).map_err(|e| with_path(e, rel))
 }
 
 /// Write a file, creating parent directories and applying the exec bit.
@@ -209,5 +267,35 @@ mod tests {
     fn rejects_unrepresentable_names() {
         assert!(check_path("ok name.txt").is_ok());
         assert!(check_path("bad\nname").is_err());
+    }
+}
+
+#[cfg(test)]
+mod walk_report_tests {
+    use super::*;
+    use crate::testutil::{put, repo};
+
+    #[test]
+    fn unrepresentable_files_are_reported_not_fatal() {
+        let r = repo("walk-report");
+        put(&r, "ok.txt", "x");
+        std::os::unix::fs::symlink("ok.txt", r.root.join("link")).unwrap();
+        fs::write(r.root.join("bad\nname"), "x").unwrap();
+        let ignore = load_ignore(&r);
+        let (files, skipped) = walk_report(&r, &ignore, "").unwrap();
+        assert_eq!(files, vec!["ok.txt".to_string()]);
+        assert_eq!(skipped.len(), 2);
+        assert!(skipped.iter().any(|s| s.path == "link" && s.reason.contains("symbolic")));
+        assert!(skipped.iter().any(|s| s.path.contains("bad\\nname") && s.reason.contains("newline")));
+        assert_eq!(walk(&r, &ignore, "").unwrap(), files);
+    }
+
+    #[test]
+    fn errors_name_the_file() {
+        let r = repo("walk-errors");
+        let err = read_file(&r, "missing.txt").unwrap_err().to_string();
+        assert!(err.contains("missing.txt"), "{err}");
+        let err = hash_file(&r, "also-missing").unwrap_err().to_string();
+        assert!(err.contains("also-missing"), "{err}");
     }
 }
