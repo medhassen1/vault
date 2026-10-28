@@ -37,7 +37,12 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Error::Io(e) => write!(f, "io error: {e}"),
-            Error::Corrupt(m) => write!(f, "corrupt repository: {m}"),
+            // Inner errors are often corruption errors themselves; say it once.
+            Error::Corrupt(m) => write!(
+                f,
+                "corrupt repository: {}",
+                m.replace("corrupt repository: ", "")
+            ),
             Error::Invalid(m) => write!(f, "{m}"),
             Error::NotFound(m) => write!(f, "not found: {m}"),
             Error::Protocol(m) => write!(f, "protocol error: {m}"),
@@ -73,5 +78,21 @@ mod tests {
             .starts_with("corrupt repository"));
         let io = Error::from(io::Error::other("disk"));
         assert_eq!(io.to_string(), "io error: disk");
+    }
+}
+
+#[cfg(test)]
+mod display_tests {
+    use super::*;
+
+    #[test]
+    fn nested_corruption_is_only_labelled_once() {
+        let inner = Error::corrupt("match reaches before start");
+        let outer = Error::corrupt(format!("object abc: {inner}"));
+        assert_eq!(
+            outer.to_string(),
+            "corrupt repository: object abc: match reaches before start"
+        );
+        assert_eq!(Error::invalid("plain").to_string(), "plain");
     }
 }
