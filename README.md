@@ -86,6 +86,26 @@ any point without losing an object. `vault reflog`, `HEAD@{1}`, `fsck`,
 [`docs/COMMANDS.md`](docs/COMMANDS.md), and [`docs/STORAGE.md`](docs/STORAGE.md) for the
 design notes, measurements and limits.
 
+## Sharing work
+
+```
+$ vault serve --root ~/repos --token s3cret          # on the server
+listening on 127.0.0.1:4177
+
+$ vault clone --token s3cret vault://server:4177/app   # on a laptop
+$ cd app && vault commit -am "work" && vault push
+$ vault pull            # fetch, then merge (or --rebase / --ff-only)
+$ vault status          # "Your branch is ahead of 'origin/main' by 1 commit."
+```
+
+Remote branches are tracked as `origin/main`. Pushes are refused unless
+they are fast-forwards (or forced, with `--force-with-lease` as the safe
+form), and the server verifies every object it receives before storing
+anything. Only the objects the other side lacks are sent, and changed
+files travel as deltas. The protocol is described in
+[docs/PROTOCOL.md](docs/PROTOCOL.md); it is **not encrypted**, so run it on a
+trusted network or through a tunnel.
+
 ## How it behaves
 
 * `checkout` refuses to overwrite staged changes, locally modified files or
@@ -103,8 +123,8 @@ design notes, measurements and limits.
 ```
 src/            library modules (see docs/ARCHITECTURE.md) and the CLI
 tests/          end-to-end tests that run the compiled binary
-docs/           format, architecture, command reference, storage notes, roadmap
-scripts/        demo.sh, demo_merge.sh, demo_storage.sh, bench_pack.sh
+docs/           format, protocol, architecture, command reference, storage notes, roadmap
+scripts/        demo.sh, demo_merge.sh, demo_storage.sh, demo_remote.sh, bench_pack.sh
 completions/    bash completion
 ```
 
