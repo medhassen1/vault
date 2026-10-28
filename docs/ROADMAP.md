@@ -40,13 +40,26 @@
 - [x] Safe garbage collection: reachability from refs, stash, index, operation state and reflogs;
       interrupted runs lose nothing (fault-injection tests)
 - [x] Benchmark of loose versus packed stores (`scripts/bench_pack.sh`)
-- [ ] Thin packs and cross-pack delta bases (a pack's deltas stay inside the pack)
+- [ ] On-disk thin packs and cross-pack delta bases (a pack's deltas stay inside the pack; the
+      *network* pack format is thin, see day 4)
 - [x] `gc --auto` with `gc.auto` / `gc.autopacklimit` thresholds
 - [ ] Multi-process locking (maintenance assumes a single writer)
 
 ## Day 4 - Remotes
-- [ ] A simple TCP protocol for object transfer
-- [ ] `serve`, `clone`, `fetch`, `push`, `pull`
+- [x] A documented TCP protocol: checksummed frames, versioned handshake, token authentication,
+      bounded lengths everywhere ([PROTOCOL.md](PROTOCOL.md))
+- [x] Network thin packs: only missing objects travel, changed files as deltas against versions the
+      other side has; everything is verified before anything is stored
+- [x] `serve` (read-only mode, path restriction, graceful shutdown, connection limit, timeouts)
+- [x] `clone`, `fetch` (`--prune`, `--all`, tags), `push` (fast-forward checks, `--force`,
+      `--force-with-lease`, deletes, `--tags`, `--dry-run`), `pull` (`--ff-only`, `--rebase`), `ls-remote`
+- [x] Remote-tracking refs (`origin/main`) protected from `gc`, listed by `branch -r`
+- [x] Upstream tracking: `branch -u`, ahead/behind in `status` and `branch -vv`
+- [x] `remote add/remove/rename/set-url/get-url/show`
+- [x] Tests: end-to-end against a real server process, hostile and truncated peers, forged packs,
+      eight racing pushes (exactly one wins)
+- [ ] Shallow clones (`--depth`) - not implemented
+- [ ] Encryption of the transport (use a tunnel)
 
 ## Day 5 - Release
 - [ ] Benchmarks, documentation polish, CI matrix, 0.1.0 release notes
