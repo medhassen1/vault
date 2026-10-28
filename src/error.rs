@@ -31,6 +31,10 @@ impl Error {
     pub fn protocol(msg: impl Into<String>) -> Self {
         Error::Protocol(msg.into())
     }
+    /// An I/O error that says which path it was about.
+    pub fn io_at(path: &std::path::Path, e: io::Error) -> Self {
+        Error::Io(io::Error::new(e.kind(), format!("{}: {e}", path.display())))
+    }
 }
 
 impl fmt::Display for Error {
