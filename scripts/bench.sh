@@ -24,6 +24,18 @@ t() {
   s=$(now); "$@" >/dev/null 2>&1; e=$(now)
   rows+=$(printf '| %s | %.3f s |\n' "$label" "$(echo "$e - $s" | bc -l)")$'\n'
 }
+# tr <label> <command...>: for read-only commands; runs five times, reports the median.
+tr() {
+  local label=$1; shift
+  local samples=() s e
+  for _ in 1 2 3 4 5; do
+    s=$(now); "$@" >/dev/null 2>&1; e=$(now)
+    samples+=("$(echo "$e - $s" | bc -l)")
+  done
+  local med
+  med=$(printf '%s\n' "${samples[@]}" | sort -n | sed -n 3p)
+  rows+=$(printf '| %s (median of 5) | %.3f s |\n' "$label" "$med")$'\n'
+}
 size_of() { du -sk "$1" | cut -f1; }
 
 # Deterministic pseudo-text: 24 lines per file, so versions delta well.
@@ -46,7 +58,7 @@ for n in "${SIZES[@]}"; do
 
   t "add $n files" "$VAULT" add .
   t "commit ($n files)" "$VAULT" commit -m "initial"
-  t "status (clean)" "$VAULT" status
+  tr "status (clean)" "$VAULT" status
 
   # 30 more commits touching ~1% of the files each, so history has depth.
   touched=$(( n / 100 + 1 ))
@@ -57,22 +69,22 @@ for n in "${SIZES[@]}"; do
     done
     "$VAULT" commit -am "change $c" >/dev/null
   done
-  t "log --oneline (31 commits)" "$VAULT" log --oneline
+  tr "log --oneline (31 commits)" "$VAULT" log --oneline
 
   for k in $(seq 1 "$touched"); do echo "uncommitted $k" >> "$(pathof $(( k + 1 )))"; done
-  t "status ($touched modified)" "$VAULT" status
-  t "diff ($touched modified)" "$VAULT" diff
+  tr "status ($touched modified)" "$VAULT" status
+  tr "diff ($touched modified)" "$VAULT" diff
   "$VAULT" commit -am "wip" >/dev/null
 
   "$VAULT" branch other HEAD~10 >/dev/null
   t "checkout other (10 commits back)" "$VAULT" checkout other
   t "checkout main" "$VAULT" checkout main
-  t "diff HEAD~10 HEAD" "$VAULT" diff HEAD~10 HEAD
+  tr "diff HEAD~10 HEAD" "$VAULT" diff HEAD~10 HEAD
 
   loose_kb=$(size_of .vault)
   t "gc (31 commits)" "$VAULT" gc
   packed_kb=$(size_of .vault)
-  t "log --oneline (packed)" "$VAULT" log --oneline
+  tr "log --oneline (packed)" "$VAULT" log --oneline
   t "checkout other (packed)" "$VAULT" checkout other
   "$VAULT" checkout main >/dev/null 2>&1
 
@@ -88,7 +100,7 @@ for n in "${SIZES[@]}"; do
   for k in $(seq 1 "$touched"); do echo "pushed $k" >> "$(pathof $(( k + 2 )))"; done
   "$VAULT" commit -am "to push" >/dev/null
   t "push ($touched files changed)" "$VAULT" push
-  t "fetch (nothing new)" "$VAULT" fetch
+  tr "fetch (nothing new)" "$VAULT" fetch
   kill "$srv_pid" 2>/dev/null || true; srv_pid=""
   cd "$dir"
 
