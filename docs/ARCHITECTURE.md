@@ -13,9 +13,9 @@ it in this list.
 | algorithms | `diff`, `diffview`, `status`, `history`, `mergebase`, `merge3`, `treemerge`, `rename`, `graph`, `blame` | Myers diff, snapshot comparison, ancestry walks, the three-way merge stack, rename detection, graph drawing, line attribution |
 | operations | `stage`, `switch`, `branches`, `fileops`, `inspect`, `apply`, `merge`, `pick`, `rebase`, `stash`, `resolve`, `opstate` | the commands themselves |
 | maintenance | `reach`, `repack`, `gc`, `prune`, `fsck`, `counts`, `fault`, `reflog` | what is reachable, repacking, garbage collection, verification, size reports, reflogs |
-| network | `wire`, `frame`, `proto`, `conn`, `negotiate`, `thinpack`, `lockfile`, `receive`, `serve`, `client`, `remote`, `upstream` | byte codec, checksummed frames, protocol messages, pack transfer, deciding what to send, verifying and applying a push, the TCP server and client, remote config, upstream tracking |
+| network | `wire`, `frame`, `proto`, `conn`, `negotiate`, `thinpack`, `lockfile`, `receive`, `serve`, `client`, `transport`, `remote`, `upstream` | byte codec, checksummed frames, protocol messages, pack transfer, deciding what to send, verifying and applying a push, the TCP server and client, remote config, upstream tracking |
 | remote operations | `fetch`, `push`, `pull`, `clone` | the commands built on the client |
-| interface | `args`, `cli`, `cli_ops`, `cli_store`, `cli_remote` | option parsing and dispatch |
+| interface | `args`, `help`, `cli`, `cli_ops`, `cli_store`, `cli_remote` | option parsing, per-command help and typo suggestions, dispatch |
 
 ## Data flow of a commit
 
@@ -143,6 +143,10 @@ pieces fit together.
   two-phase: everything is decompressed, resolved and hash-checked in memory
   first, closure is checked, and only then does anything touch the store.
   This is what makes an interrupted or forged transfer harmless.
+* **Where a remote lives** (`transport`). `fetch`, `push`, `pull` and `clone`
+  talk to a `Transport`: either a `Client` on a TCP connection or a
+  `LocalTransport` over another repository on disk. The local one still builds,
+  parses and verifies packs, so both kinds behave identically.
 * **One session type for both directions** (`conn::Conn`). It sends and
   receives typed messages and chunked packs over any `Read + Write`, which is
   also how the tests drive fake servers and clients without sockets.
@@ -150,7 +154,7 @@ pieces fit together.
   Shutdown closes idle connections at once, lets busy ones finish, then cuts
   them off after a grace period. Handlers run under `catch_unwind`.
 * **Applying a push** (`receive`) verifies the pack, then takes
-  `receive.lock` for the duration of the ref updates so that the
+  `vault.lock` (the same lock local commands hold, see `lockfile`) for the duration of the ref updates so that the
   fast-forward and `check_old` tests and the writes are one atomic step with
   respect to other pushes.
 * **Remote-tracking refs** live under `refs/remotes/<remote>/`. They are
