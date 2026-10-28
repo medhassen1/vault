@@ -27,6 +27,19 @@ fn stage_file(repo: &Repo, index: &mut Index, rel: &str) -> Result<()> {
 /// recursively, honouring `.vaultignore`; paths that no longer exist are
 /// removed from the index.
 pub fn add(repo: &Repo, cwd: &Path, paths: &[String]) -> Result<usize> {
+    Ok(add_report(repo, cwd, paths)?.touched)
+}
+
+/// What `add` did.
+#[derive(Debug, Default)]
+pub struct AddReport {
+    pub touched: usize,
+    /// Files found while walking directories that were left out, with the reason.
+    pub skipped: Vec<worktree::Skipped>,
+}
+
+/// As [`add`], also reporting what was skipped.
+pub fn add_report(repo: &Repo, cwd: &Path, paths: &[String]) -> Result<AddReport> {
     if paths.is_empty() {
         return Err(Error::invalid(
             "nothing specified; use `vault add <path>` or `vault add .`",
@@ -35,6 +48,7 @@ pub fn add(repo: &Repo, cwd: &Path, paths: &[String]) -> Result<usize> {
     let ignore = worktree::load_ignore(repo);
     let mut index = repo.load_index()?;
     let mut touched = 0;
+    let mut skipped = Vec::new();
     for arg in paths {
         let rel = worktree::repo_relative(repo, cwd, arg)?;
         let full = if rel.is_empty() {
@@ -42,8 +56,15 @@ pub fn add(repo: &Repo, cwd: &Path, paths: &[String]) -> Result<usize> {
         } else {
             repo.root.join(&rel)
         };
-        if full.is_dir() {
-            let files = worktree::walk(repo, &ignore, &rel)?;
+        let is_link = std::fs::symlink_metadata(&full).is_ok_and(|m| m.file_type().is_symlink());
+        if is_link && index.get(&rel).is_none() {
+            return Err(Error::invalid(format!(
+                "{rel} is a symbolic link; symbolic links are not supported"
+            )));
+        }
+        if full.is_dir() && !is_link {
+            let (files, skips) = worktree::walk_report(repo, &ignore, &rel)?;
+            skipped.extend(skips);
             let prefix = if rel.is_empty() {
                 String::new()
             } else {
@@ -77,7 +98,8 @@ pub fn add(repo: &Repo, cwd: &Path, paths: &[String]) -> Result<usize> {
         }
     }
     repo.save_index(&index)?;
-    Ok(touched)
+    skipped.dedup();
+    Ok(AddReport { touched, skipped })
 }
 
 /// Re-stage every tracked file (and drop deleted ones), like `commit -a`.
