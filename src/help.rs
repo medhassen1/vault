@@ -10,12 +10,13 @@ fn entries() -> Vec<(String, Vec<&'static str>)> {
         let indent = line.len() - line.trim_start().len();
         let trimmed = line.trim();
         if indent == 2 && !trimmed.starts_with('(') && !trimmed.is_empty() {
-            for word in trimmed
-                .split(',')
-                .map(|w| w.split_whitespace().next().unwrap_or(""))
-            {
-                if !word.is_empty() {
-                    out.push((word.to_string(), vec![line]));
+            // `help, version` lists several commands; otherwise the command is
+            // the first word and the rest is its synopsis.
+            let mut words = trimmed.split_whitespace();
+            while let Some(w) = words.next() {
+                out.push((w.trim_end_matches(',').to_string(), vec![line]));
+                if !w.ends_with(',') {
+                    break;
                 }
             }
         } else if indent > 2 || trimmed.starts_with('(') {
