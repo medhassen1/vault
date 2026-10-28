@@ -2,60 +2,85 @@
 
 ## [Unreleased]
 
-### Added
-- Remotes: a TCP protocol (checksummed frames, token authentication, thin packs of only the
-  missing objects with deltas), `serve`, `clone`, `fetch`, `push`, `pull`, `ls-remote` and
-  `remote add/remove/rename/set-url/get-url/show`.
-- Local directories as remotes (`vault clone ../repo`, `remote add backup /srv/repo`).
-- Remote-tracking branches (`origin/main`), upstream tracking (`branch -u`, ahead/behind in `status`
-  and `branch -vv`, `branch -r`), `push --force-with-lease`, `--delete`, `--tags`, `--dry-run`.
-- Server safety: path restriction, read-only mode, connection limit, timeouts, graceful shutdown,
-  receive lock, refusal to update a checked-out branch unless `receive.denyCurrentBranch=updateInstead`.
-- SHA-256, hex encoding, an LZSS compressor and a UTC date formatter, all from scratch.
-- Loose, hash-verified object store with blobs, trees and commits.
-- Staging index, `.vaultignore` matching and a Myers line diff with unified and `--stat` output.
-- HEAD, branches, lightweight tags and revision syntax (`HEAD~2`, abbreviated ids).
-- Commands: `init`, `add`, `status` (`-s`), `commit` (`-a`, `--amend`, `--allow-empty`), `log`,
-  `diff`, `show`, `cat-file`, `hash-object`, `ls-tree`, `ls-files`, `branch`, `checkout`
-  (`-b`), `reset` (`--soft`/`--mixed`/`--hard`), `tag`, `config`, `rm`, `mv`, `restore`, `clean`.
-- Safe checkout that refuses to overwrite local work.
-- Documentation (format, architecture, command reference), demo script and bash completion.
-- Merging: merge-base search with a recursive virtual base for criss-cross histories, a line-level
-  three-way merge, path-by-path tree merge (add/add, modify/delete, binary, mode and
-  directory/file cases), conflict markers, conflict stages in the index, and `merge` with
-  fast-forward, `--no-ff`, `--ff-only`, `--no-commit`, `--continue` and `--abort`.
-- `cherry-pick` and `revert` (also over `A..B` ranges), `rebase` with `--continue`, `--skip`
-  and `--abort`, and `stash` (`push`, `list`, `show`, `pop`, `apply`, `drop`, `clear`, `branch`).
-- `blame`, `merge-base`, `log --graph`, `log --first-parent`, `--merges`, `--no-merges`, a
-  `Merge:` header for merge commits, `branch --merged/--no-merged`, `ls-files -u` and
-  `checkout --ours/--theirs`.
-- Diff ranges (`A..B`, `A...B`), `diff --cached`, and similarity-based rename detection in
-  `diff -M`, `status -M` and during merges (edits follow renames).
-- `merge --squash`, `rebase --onto`, `blame -L`, `log -p`, and `diff --name-only` / `--name-status`.
-- `status` explains merges, cherry-picks, reverts and rebases that stopped part way.
-- Randomised tests for the text merge, merge bases, graph drawing and blame; end-to-end tests
-  for conflicts; `scripts/demo_merge.sh` run in CI.
+## [0.1.0] - 2026-10-28
 
-- Storage efficiency: packfiles with a fanout index and per-entry CRC-32, copy/insert delta
-  compression with bounded chains, and transparent reads from loose objects and packs.
-- A second compression format (64 KiB window, hash chains, lazy matching) that every reader
-  recognises next to the original; new objects are written in it.
-- `repack` (`-a`, `-d`, `--no-delta`, `--window`, `--depth`), `gc` (`--prune`, `--reflog-expire`),
-  `prune` (`--expire`, `-n`), `fsck` (alias `verify`; `--dangling`), `count-objects -v` and
-  `verify-pack -v`.
-- Reflogs for HEAD and branches, `reflog` and `reflog expire`, and `HEAD@{n}` / `branch@{n}`
-  revisions.
-- `gc` and `prune` treat refs, the stash, the index, stopped-operation state and reflogs as roots and
-  refuse to run on a damaged object graph.
-- Fault-injection tests for interrupted `repack` and `gc`, a seeded model test of random history
-  surgery against random maintenance, end-to-end tests of `gc` during a merge, rebase and stash,
-  `scripts/demo_storage.sh` and `scripts/bench_pack.sh` (both run in CI).
+First release: a complete local workflow, history rewriting, packed storage,
+remotes, and the tests and documentation to go with them. Everything is
+written from scratch in Rust with no dependencies.
 
-### Changed
-- `commit` refuses while conflicts are unresolved and concludes a pending merge with two parents.
-- `checkout` is refused during a merge, cherry-pick, revert or rebase; `reset` also ends a pending
-  merge (and is refused during a rebase).
-- `rm` can resolve a conflicted path.
-- Object lookups, prefix resolution and `Store::write` consult packs as well as loose files;
-  writing an object a pack already holds creates no loose copy.
-- Moving a branch or HEAD now appends to a reflog (the command line becomes the entry message).
+### Local workflow
+- SHA-256, hex encoding, an LZ compressor and a UTC date formatter, all from scratch.
+- A loose, hash-verified object store with blobs, trees and commits; a staging index;
+  `.vaultignore`; a Myers line diff with unified, `--stat`, `--name-only` and `--name-status` output.
+- `init`, `add`, `status` (`-s`, `-M`), `commit` (`-a`, `--amend`, `--allow-empty`), `log`
+  (`--oneline`, `--graph`, `-p`, `--first-parent`, `--merges`, `--no-merges`), `diff` (ranges
+  `A..B` and `A...B`, `--staged`), `show`, `cat-file`, `hash-object`, `ls-tree`, `ls-files`,
+  `branch`, `checkout`, `reset`, `tag`, `config`, `rm`, `mv`, `restore` and `clean`.
+- Revision syntax: `HEAD~2`, abbreviated ids, `HEAD@{n}`, `branch@{n}`, `origin/main`.
+- Safe checkout that refuses to overwrite local work and names the paths in the way.
+
+### Merging and rewriting history
+- Merge-base search with a recursive virtual base for criss-cross histories; a line-level
+  three-way merge; a path-by-path tree merge (add/add, modify/delete, binary, mode and
+  directory/file cases); conflict markers and conflict stages in the index.
+- `merge` (`--no-ff`, `--ff-only`, `--squash`, `--no-commit`, `--continue`, `--abort`),
+  `cherry-pick` and `revert` (also over ranges), `rebase` (`--onto`, `--continue`, `--skip`,
+  `--abort`), `stash` (`push`, `list`, `show`, `pop`, `apply`, `drop`, `clear`, `branch`),
+  `blame` (`-L`), `merge-base`, `branch --merged/--no-merged`, `ls-files -u`, `checkout --ours/--theirs`.
+- Similarity-based rename detection in `diff -M`, `status -M` and during merges.
+
+### Storage
+- Packfiles with a fanout index and per-entry CRC-32, copy/insert delta compression with
+  bounded chains, and transparent reads from loose objects and packs.
+- A second compression format (64 KiB window, hash chains, lazy matching) readable next to the
+  original; its match table is bounded by the window, not the input.
+- `repack`, `gc` (`--prune`, `--reflog-expire`, `--auto`), `prune`, `fsck`/`verify`,
+  `count-objects -v`, `verify-pack -v`, and reflogs (`reflog`, `reflog expire`).
+- `gc` and `prune` treat refs, remote-tracking refs, the stash, the index, stopped-operation
+  state and reflogs as roots and refuse to run on a damaged object graph; interrupted runs lose
+  nothing (fault-injection tests).
+
+### Remotes
+- A documented TCP protocol: checksummed frames, versioned handshake, token authentication, and
+  bounds on every length ([docs/PROTOCOL.md](docs/PROTOCOL.md)). It is not encrypted.
+- Thin packs: only objects the other side lacks are sent, changed files as deltas, and everything
+  is verified (hashes, sizes, completeness) before anything is stored.
+- `serve` (read-only mode, path restriction, connection limit, timeouts, graceful shutdown),
+  `clone`, `fetch` (`--all`, `--prune`, `--no-tags`), `push` (`-u`, `--force`,
+  `--force-with-lease`, `--delete`, `--tags`, `--dry-run`), `pull` (`--ff-only`, `--rebase`),
+  `ls-remote`, and `remote add/remove/rename/set-url/get-url/show`.
+- Local directories work as remotes (`vault clone ../repo`).
+- Remote-tracking branches (`origin/main`), upstream tracking (`branch -u`, `--unset-upstream`),
+  ahead/behind in `status`, `branch -r` and `branch -vv`.
+- Pushes to the checked-out branch are refused unless `receive.denyCurrentBranch` is
+  `updateInstead`; concurrent pushes are serialised so exactly one of several racing updates wins.
+
+### Usability and robustness
+- `vault help <command>` and `<command> --help`; usage errors show only the relevant command;
+  unknown commands get a "did you mean" suggestion.
+- Symlinks and file names Vault cannot represent are skipped with a warning when adding
+  directories (and never break `status`); naming one explicitly is an error.
+- I/O errors name the file; damaged HEAD, refs, index, config and objects are reported by name
+  without panicking.
+- Bash completion for every command; `tests/help.rs` fails when a command is missing from the usage
+  text, `docs/COMMANDS.md` or the completion script.
+
+### Tests, tooling and documentation
+- About 600 tests: unit tests per module, end-to-end tests that run the compiled binary and a real
+  server process, randomised tests of diff, merge, compression, packs, gc and the wire parsers,
+  hostile-peer tests, and a doctest.
+- `scripts/`: `demo.sh`, `demo_merge.sh`, `demo_storage.sh`, `demo_remote.sh`, `bench_pack.sh`,
+  `bench.sh`.
+- CI on Linux and macOS, a minimum-Rust-version build, a docs build with warnings denied, and a
+  release workflow that builds archives for tagged versions.
+- Documentation: [format](docs/FORMAT.md), [protocol](docs/PROTOCOL.md),
+  [architecture](docs/ARCHITECTURE.md), [commands](docs/COMMANDS.md),
+  [storage notes](docs/STORAGE.md), [benchmarks](docs/BENCHMARKS.md).
+
+### Known limitations
+- Unix only. Symbolic links are not tracked.
+- Several processes writing one repository at once are not coordinated, except that pushes are
+  serialised by the receiving side.
+- The network protocol is unencrypted and has no shallow clones.
+- Whole objects are held in memory (see [docs/STORAGE.md](docs/STORAGE.md)).
+- Rename/rename and rename/delete conflicts are not detected; both new names simply appear.
