@@ -601,15 +601,6 @@ mod tests {
         let err = push(
             &l,
             "origin",
-            &[spec("nothing")],
-            &PushOptions::default(),
-            &mut Vec::new(),
-        )
-        .unwrap_err();
-        assert!(err.to_string().contains("does not match anything"), "{err}");
-        let err = push(
-            &l,
-            "origin",
             &[spec("main")],
             &PushOptions::default(),
             &mut Vec::new(),
@@ -620,6 +611,15 @@ mod tests {
         let net2 = Net::start("push-checked-out");
         net2.origin.set_head_branch("main").unwrap();
         l.config_set("remote.origin.url", &net2.url()).unwrap();
+        let err = push(
+            &l,
+            "origin",
+            &[spec("nothing")],
+            &PushOptions::default(),
+            &mut Vec::new(),
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("does not match anything"), "{err}");
         let (rep, text) = run(&l, &["main"], &PushOptions::default());
         assert!(
             matches!(&rep.refs[0].status, Status::Rejected(m) if m.contains("checked-out")),
