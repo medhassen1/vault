@@ -2,12 +2,14 @@
 name = "vault"
 version = "0.1.0"
 edition = "2021"
+rust-version = "1.91"
 authors = ["Mohamed Zeyadne"]
 description = "A Git-like version control system in dependency-free Rust"
 license = "MIT"
 repository = "https://github.com/medhassen1/vault"
 readme = "README.md"
 keywords = ["vcs", "version-control", "content-addressable"]
+categories = ["development-tools", "command-line-utilities"]
 
 [lib]
 name = "vault"
