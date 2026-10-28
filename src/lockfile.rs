@@ -14,6 +14,10 @@ use crate::error::{Error, Result};
 
 pub const STALE_AFTER: Duration = Duration::from_secs(120);
 
+/// The lock every command that changes a repository holds while it runs,
+/// and that a server holds while applying a push.
+pub const REPO_LOCK: &str = "vault.lock";
+
 #[derive(Debug)]
 pub struct LockFile {
     path: PathBuf,
@@ -43,7 +47,7 @@ impl LockFile {
                     }
                     sleep(Duration::from_millis(10));
                 }
-                Err(e) => return Err(e.into()),
+                Err(e) => return Err(Error::io_at(&path, e)),
             }
         }
     }

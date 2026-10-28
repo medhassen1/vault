@@ -18,7 +18,7 @@ use crate::repo::Repo;
 use crate::switch;
 use crate::thinpack::{self, Unpacked};
 
-pub const LOCK_NAME: &str = "receive.lock";
+pub const LOCK_NAME: &str = crate::lockfile::REPO_LOCK;
 const LOCK_WAIT: Duration = Duration::from_secs(5);
 
 /// `refs/heads/x` or `refs/tags/x` with a valid `x`; nothing else may be
