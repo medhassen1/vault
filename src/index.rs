@@ -75,10 +75,14 @@ impl Index {
     }
 
     pub fn load(path: &Path) -> Result<Index> {
-        match fs::read_to_string(path) {
-            Ok(text) => Index::parse(&text),
+        match fs::read(path) {
+            Ok(bytes) => {
+                let text = String::from_utf8(bytes)
+                    .map_err(|_| Error::corrupt("the index is not valid text"))?;
+                Index::parse(&text)
+            }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Index::new()),
-            Err(e) => Err(e.into()),
+            Err(e) => Err(Error::io_at(path, e)),
         }
     }
 
@@ -121,8 +125,8 @@ impl Index {
 
     pub fn save(&self, path: &Path) -> Result<()> {
         let tmp = path.with_extension("lock");
-        fs::write(&tmp, self.serialize())?;
-        fs::rename(&tmp, path)?;
+        fs::write(&tmp, self.serialize()).map_err(|e| Error::io_at(&tmp, e))?;
+        fs::rename(&tmp, path).map_err(|e| Error::io_at(path, e))?;
         Ok(())
     }
 
