@@ -1,21 +1,24 @@
 # Vault
 
-A small Git-like version control system written in dependency-free Rust.
-Vault stores snapshots of a directory as content-addressed objects (blobs,
-trees and commits), keeps a staging area, and offers the everyday local
-workflow: `init`, `add`, `commit`, `status`, `log`, `diff`, `branch`,
-`checkout`, `reset`, `tag`, `rm`, `mv`, `restore` and `clean`, plus
-merging, rebasing, stashing, blame, packed storage and garbage collection.
+A Git-like version control system in dependency-free Rust: snapshots,
+branches, merging, rebasing, stashing, blame, packed storage with garbage
+collection, and a network protocol for clone, fetch, push and pull.
 
-It does not interoperate with real Git. Objects are identified by SHA-256,
-stored with a compact LZ compression of its own, and every read verifies the
-object's hash. The format is documented in [`docs/FORMAT.md`](docs/FORMAT.md).
+Vault stores a directory as content-addressed objects (blobs, trees and
+commits) identified by SHA-256. It does **not** interoperate with real Git:
+the object store, pack format, compressor and wire protocol are its own, and
+each is documented in [`docs/`](docs/).
 
-* No external crates: SHA-256, the compressor, the Myers diff, the option
-  parser and the date formatter are all in this repository.
-* `#![forbid(unsafe_code)]`.
-* About 470 tests, including end-to-end tests that drive the real binary and
-  randomised tests of the diff, merge, compression, pack and gc code.
+* **No external crates.** SHA-256, the compressor, the Myers diff, the delta
+  coder, the option parser, the date formatter and the TCP protocol are all in
+  this repository, and the crate is `#![forbid(unsafe_code)]`.
+* **Verified on read.** Every object read recomputes its hash; every byte
+  from a network peer is bounded, checksummed and hash-checked before anything
+  is stored.
+* **Tested hard.** About 600 tests: unit tests per module, end-to-end tests
+  that drive the real binary and a real server process, randomised tests of
+  diff, merge, compression, packs, gc and the parsers, hostile-peer tests, and
+  fault injection that interrupts `gc` at every step.
 
 ## Try it
 
@@ -40,8 +43,12 @@ vault checkout -b experiment
 vault log --oneline
 ```
 
-Run `make demo` for a scripted tour, or `vault help` for the command list.
-See [`docs/COMMANDS.md`](docs/COMMANDS.md) for every command and option.
+Run `make demo` for a scripted tour, `vault help` for the command list, or
+`vault help <command>` for one command. See [`docs/COMMANDS.md`](docs/COMMANDS.md)
+for every command and option. Source `completions/vault.bash` for tab completion.
+
+Symbolic links are skipped (with a warning) and file names containing a
+newline are not supported. Mistyped commands get a suggestion.
 
 ## Merging
 
@@ -124,7 +131,7 @@ trusted network or through a tunnel.
 src/            library modules (see docs/ARCHITECTURE.md) and the CLI
 tests/          end-to-end tests that run the compiled binary
 docs/           format, protocol, architecture, command reference, storage notes, roadmap
-scripts/        demo.sh, demo_merge.sh, demo_storage.sh, demo_remote.sh, bench_pack.sh
+scripts/        demos (demo*.sh) and benchmarks (bench.sh, bench_pack.sh)
 completions/    bash completion
 ```
 
@@ -135,14 +142,17 @@ make check     # rustfmt, clippy with -D warnings, all tests
 make demo      # build a release binary and run scripts/demo.sh
 make demo-merge  # the same for merging, rebasing, stashing and blame
 make demo-storage  # gc, verify-pack, reflog and pruning
+make demo-remote # clone, push and pull between two people through a server
 make bench-pack  # loose versus packed size and speed on a synthetic history
+make bench       # timings of everyday operations at three repository sizes
 ```
 
 ## Status
 
-Day 3 of a five-day build: the complete local workflow, merging, and packed
-storage with garbage collection. Remotes (a TCP protocol, `clone`, `fetch`,
-`push`) are planned in [`docs/ROADMAP.md`](docs/ROADMAP.md).
+Version 0.1.0: everything above is implemented and tested; see
+[CHANGELOG.md](CHANGELOG.md) for the full list and its *Known limitations*
+(Unix only, no symbolic links, no encryption or shallow clones, whole objects
+held in memory). [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) has timings.
 
 ## Licence
 
