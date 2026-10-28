@@ -34,6 +34,11 @@ pub const MAX_OBJECT: u64 = 256 << 20;
 /// Smallest body worth trying to delta.
 const MIN_DELTA_BODY: usize = 64;
 
+/// Largest body that is delta-compressed against a known base. Finding
+/// matches in bigger files costs seconds and hundreds of megabytes, which is
+/// worse than just sending them.
+pub const MAX_DELTA_BODY: usize = 16 << 20;
+
 /// What the receiver is prepared to accept.
 #[derive(Clone, Debug)]
 pub struct Limits {
@@ -76,6 +81,11 @@ fn kind_from_code(c: u8) -> Result<Kind> {
 
 /// Serialise the selected objects.
 pub fn build(store: &Store, sel: &Selection) -> Result<Built> {
+    build_with(store, sel, MAX_DELTA_BODY)
+}
+
+/// As [`build`], delta-compressing only bodies up to `max_delta_body` bytes.
+pub fn build_with(store: &Store, sel: &Selection, max_delta_body: usize) -> Result<Built> {
     let mut all: Vec<(Id, Kind)> = sel.commits.iter().map(|&c| (c, Kind::Commit)).collect();
     all.extend(sel.objects.iter().copied());
     let mut w = Writer::new();
@@ -86,7 +96,7 @@ pub fn build(store: &Store, sel: &Selection) -> Result<Built> {
         let body = store.read_kind(id, *kind)?;
         let mut payload = None;
         let mut base_id = None;
-        if *kind == Kind::Blob && body.len() >= MIN_DELTA_BODY {
+        if *kind == Kind::Blob && (MIN_DELTA_BODY..=max_delta_body).contains(&body.len()) {
             if let Some(name) = sel.names.get(id) {
                 if let Some(base) = sel.base_by_name.get(name).filter(|b| *b != id) {
                     if let Ok(base_body) = store.read_kind(base, Kind::Blob) {
@@ -334,6 +344,20 @@ mod tests {
                 .unwrap(),
             full_blob
         );
+    }
+
+    #[test]
+    fn bodies_over_the_delta_limit_travel_whole() {
+        let a = repo("tp-limit");
+        let c1 = commit_file(&a, "big.txt", &big(2000, 5), "1");
+        let c2 = commit_file(&a, "big.txt", &big(2000, 1500), "2");
+        let sel = select(&a.store, &[c2], &[c1]).unwrap();
+        assert_eq!(build(&a.store, &sel).unwrap().deltas, 1);
+        let capped = build_with(&a.store, &sel, 1000).unwrap();
+        assert_eq!(capped.deltas, 0);
+        // Still a valid pack the receiver can verify.
+        let objs = parse(&a.store, &capped.bytes, capped.objects, &Limits::default()).unwrap();
+        assert!(objs.iter().any(|u| u.kind == Kind::Blob));
     }
 
     #[test]
