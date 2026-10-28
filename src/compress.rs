@@ -263,7 +263,9 @@ impl<'a> Matcher<'a> {
         Matcher {
             data,
             head: vec![NIL; 1 << V2_HASH_BITS],
-            prev: vec![NIL; data.len()],
+            // Only the last `V2_WINDOW` positions can ever be followed, so a
+            // ring of that size replaces a table as long as the input.
+            prev: vec![NIL; V2_WINDOW],
         }
     }
 
@@ -271,7 +273,7 @@ impl<'a> Matcher<'a> {
     fn insert(&mut self, i: usize) {
         if i + MIN_MATCH <= self.data.len() {
             let h = hash3_v2(&self.data[i..]);
-            self.prev[i] = self.head[h];
+            self.prev[i % V2_WINDOW] = self.head[h];
             self.head[h] = i as u32;
         }
     }
@@ -303,7 +305,7 @@ impl<'a> Matcher<'a> {
                     }
                 }
             }
-            cand = self.prev[c];
+            cand = self.prev[c % V2_WINDOW];
             steps += 1;
         }
         if best.0 >= MIN_MATCH {
@@ -528,5 +530,44 @@ mod tests {
         let mut bad = ok.clone();
         bad[3] = 4;
         assert!(decompress(&bad).is_err());
+    }
+}
+
+#[cfg(test)]
+mod ring_tests {
+    use super::*;
+
+    #[test]
+    fn inputs_many_windows_long_round_trip_and_still_compress() {
+        // Repeats separated by more than the window, plus matches inside it.
+        let mut data = Vec::new();
+        for round in 0..40u32 {
+            for i in 0..5_000u32 {
+                data.extend_from_slice(
+                    format!("record {} field {}\n", i % 97, round % 3).as_bytes(),
+                );
+            }
+            data.extend((0..2_000u32).map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8));
+        }
+        assert!(data.len() > 8 * V2_WINDOW);
+        let packed = compress_v2(&data);
+        assert_eq!(decompress(&packed).unwrap(), data);
+        assert!(
+            packed.len() < data.len() / 3,
+            "{} vs {}",
+            packed.len(),
+            data.len()
+        );
+    }
+
+    #[test]
+    fn a_match_exactly_one_window_back_is_found_or_skipped_safely() {
+        let block: Vec<u8> = (0..V2_WINDOW as u32)
+            .map(|i| (i.wrapping_mul(40_503) >> 7) as u8)
+            .collect();
+        let mut data = block.clone();
+        data.extend_from_slice(&block);
+        data.extend_from_slice(&block[..1000]);
+        assert_eq!(decompress(&compress_v2(&data)).unwrap(), data);
     }
 }
