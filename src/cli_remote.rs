@@ -5,15 +5,14 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::cli::{open, parse, usage, Fail, Outcome};
-use crate::client::Client;
 use crate::clone::{self, CloneOptions};
 use crate::error::Error;
 use crate::fetch::{self, FetchOptions};
 use crate::pull::{self, PullOptions, PullOutcome};
 use crate::push::{self, PushOptions, RefSpec};
-use crate::remote::Url;
 use crate::repo::Repo;
 use crate::serve::{self, ServeOptions, Server};
+use crate::transport;
 
 pub fn cmd_remote(rest: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
     let p = parse(rest, &[], &["-v", "--verbose"])?;
@@ -30,12 +29,14 @@ pub fn cmd_remote(rest: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
             }
             Ok(())
         }
-        [cmd, name, url] if cmd == "add" => Ok(repo.remote_add(name, url)?),
+        [cmd, name, url] if cmd == "add" => {
+            Ok(repo.remote_add(name, &transport::normalize(url, cwd)?)?)
+        }
         [cmd, name] if cmd == "remove" || cmd == "rm" => Ok(repo.remote_remove(name)?),
         [cmd, name, url] if cmd == "set-url" => {
             repo.remote_get(name)?;
-            Url::parse(url)?;
-            Ok(repo.config_set(&format!("remote.{name}.url"), url)?)
+            let url = transport::normalize(url, cwd)?;
+            Ok(repo.config_set(&format!("remote.{name}.url"), &url)?)
         }
         [cmd, old, new] if cmd == "rename" => Ok(repo.remote_rename(old, new)?),
         [cmd, name] if cmd == "show" => remote_show(&repo, name, out),
@@ -53,8 +54,12 @@ pub fn cmd_remote(rest: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
 /// Ask the remote what it has and compare with our tracking branches.
 fn remote_show(repo: &Repo, name: &str, out: &mut dyn Write) -> Outcome {
     let r = repo.remote_get(name)?;
-    let url = Url::parse(&r.url)?;
-    let mut client = Client::connect(&url, &repo.remote_token(name), Duration::from_secs(10))?;
+    let mut client = transport::connect(
+        &r.url,
+        &repo.remote_token(name),
+        &repo.root,
+        Duration::from_secs(10),
+    )?;
     let refs = client.list_refs()?;
     client.close();
     writeln!(out, "* remote {name}")?;
@@ -151,6 +156,7 @@ pub fn cmd_clone(rest: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
             .or_else(|| p.value("-o"))
             .map(str::to_string),
     };
+    let url = transport::normalize(&url, cwd)?;
     clone::clone(&url, &cwd.join(dir), &opts, out)?;
     Ok(())
 }
@@ -274,8 +280,10 @@ pub fn cmd_ls_remote(rest: &[String], cwd: &Path, out: &mut dyn Write) -> Outcom
         ),
     };
     let token = p.value("--token").map(str::to_string).unwrap_or(token);
-    let url = Url::parse(&url_text)?;
-    let mut client = Client::connect(&url, &token, Duration::from_secs(10))?;
+    let base = open(cwd)
+        .map(|r| r.root)
+        .unwrap_or_else(|_| cwd.to_path_buf());
+    let mut client = transport::connect(&url_text, &token, &base, Duration::from_secs(10))?;
     let refs = client.list_refs()?;
     client.close();
     if let Some(h) = &refs.head {
