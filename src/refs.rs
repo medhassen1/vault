@@ -66,6 +66,8 @@ impl Repo {
         let text = fs::read_to_string(self.dir.join("HEAD"))?;
         let text = text.trim();
         if let Some(r) = text.strip_prefix("ref: refs/heads/") {
+            check_ref_name(r)
+                .map_err(|_| Error::corrupt(format!("HEAD names an invalid branch {r:?}")))?;
             return Ok(Head::Branch(r.to_string()));
         }
         Ok(Head::Detached(
@@ -94,7 +96,9 @@ impl Repo {
 
     pub fn read_ref(&self, full: &str) -> Result<Option<Id>> {
         match fs::read_to_string(self.dir.join(full)) {
-            Ok(t) => Ok(Some(Id::from_hex(t.trim())?)),
+            Ok(t) => Id::from_hex(t.trim())
+                .map(Some)
+                .map_err(|_| Error::corrupt(format!("ref {full} does not contain an object id"))),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(e.into()),
         }
@@ -417,5 +421,26 @@ mod remote_ref_tests {
         r.delete_ref("refs/remotes/origin/feature/x").unwrap();
         assert_eq!(r.tracking_refs("origin").unwrap().len(), 1);
         assert!(!r.dir.join("refs/remotes/origin/feature").exists());
+    }
+}
+
+#[cfg(test)]
+mod corrupt_ref_tests {
+    use crate::testutil::{commit_file, repo};
+
+    #[test]
+    fn damaged_head_and_ref_files_are_reported_by_name() {
+        let r = repo("corrupt-refs");
+        commit_file(&r, "f", "1\n", "1");
+        std::fs::write(r.dir.join("HEAD"), "ref: refs/heads/../../x\n").unwrap();
+        assert!(r.head().unwrap_err().to_string().contains("invalid branch"));
+        std::fs::write(r.dir.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+        std::fs::write(r.dir.join("refs/heads/main"), "zzzz\n").unwrap();
+        let err = r.read_ref("refs/heads/main").unwrap_err().to_string();
+        assert!(
+            err.contains("refs/heads/main") && err.contains("object id"),
+            "{err}"
+        );
+        assert!(r.branches().is_err());
     }
 }
