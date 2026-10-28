@@ -107,7 +107,7 @@ pub fn check_name(name: &str) -> Result<()> {
 impl Repo {
     pub fn remote_add(&self, name: &str, url: &str) -> Result<()> {
         check_name(name)?;
-        Url::parse(url)?;
+        crate::transport::Target::parse(url)?;
         if self.config_get(&format!("remote.{name}.url")).is_some() {
             return Err(Error::invalid(format!("remote {name} already exists")));
         }

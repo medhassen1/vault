@@ -7,9 +7,9 @@ use std::path::Path;
 use crate::error::{Error, Result};
 use crate::fetch::{fetch, FetchOptions};
 use crate::id::Id;
-use crate::remote::Url;
 use crate::repo::Repo;
 use crate::switch;
+use crate::transport;
 
 #[derive(Clone, Debug, Default)]
 pub struct CloneOptions {
@@ -23,7 +23,8 @@ pub struct CloneOptions {
 
 /// Clone `url` into `dest`, which must not exist or must be empty.
 pub fn clone(url: &str, dest: &Path, opts: &CloneOptions, out: &mut dyn Write) -> Result<Repo> {
-    Url::parse(url)?;
+    let url = transport::normalize(url, &std::env::current_dir()?)?;
+    let url = url.as_str();
     let existed = dest.exists();
     if existed && (!dest.is_dir() || fs::read_dir(dest)?.next().is_some()) {
         return Err(Error::invalid(format!(
