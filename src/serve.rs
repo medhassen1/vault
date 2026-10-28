@@ -289,7 +289,7 @@ fn code_for(e: &Error) -> ErrorCode {
 /// errors) stay in the server log.
 fn public_message(e: &Error) -> String {
     match e {
-        Error::NotFound(m) => format!("not found: {m}"),
+        Error::NotFound(m) => m.clone(),
         Error::Invalid(m) => m.clone(),
         Error::Protocol(m) => format!("protocol error: {m}"),
         _ => "internal error".to_string(),
