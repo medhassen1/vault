@@ -342,7 +342,10 @@ fn cmd_add(rest: &[String], cwd: &Path) -> Outcome {
     let p = parse(rest, &[], &[])?;
     let mut paths = p.positional;
     paths.extend(p.after_dashes);
-    stage::add(&open(cwd)?, cwd, &paths)?;
+    let report = stage::add_report(&open(cwd)?, cwd, &paths)?;
+    for s in &report.skipped {
+        eprintln!("warning: skipped {}: {}", s.path, s.reason);
+    }
     Ok(())
 }
 
