@@ -166,3 +166,53 @@ fn log_follows_history_after_reset_and_branch_switch() {
     );
     assert!(vault(&d, &["log", "-n", "many"]).code == 2);
 }
+
+#[test]
+fn unrepresentable_files_are_skipped_with_a_warning_and_never_break_status() {
+    let r = repo("edge-skip");
+    write(&r, "ok.txt", "fine\n");
+    std::os::unix::fs::symlink("ok.txt", r.join("link")).unwrap();
+    write(&r, "bad\nname", "x");
+    let added = vault(&r, &["add", "."]);
+    assert_eq!(added.code, 0, "{}", added.stderr);
+    assert!(
+        added
+            .stderr
+            .contains("skipped link: symbolic links are not supported"),
+        "{}",
+        added.stderr
+    );
+    assert!(added.stderr.contains("bad\\nname"), "{}", added.stderr);
+    assert_eq!(vault(&r, &["ls-files"]).ok().trim(), "ok.txt");
+    vault(&r, &["commit", "-m", "one"]).ok();
+    let status = vault(&r, &["status"]);
+    assert_eq!(status.code, 0, "{}", status.stderr);
+    assert!(
+        status.stdout.contains("nothing to commit") || status.stdout.contains("working tree clean"),
+        "{}",
+        status.stdout
+    );
+    // Naming a symlink or an odd file explicitly is an error, not a silent skip.
+    assert!(vault(&r, &["add", "link"]).fail().contains("symbolic link"));
+    assert!(vault(&r, &["add", "bad\nname"])
+        .fail()
+        .contains("unsupported file name"));
+}
+
+#[test]
+fn unreadable_files_are_named_in_the_error() {
+    let r = repo("edge-perm");
+    write(&r, "locked.txt", "secret\n");
+    let path = r.join("locked.txt");
+    let mut perms = std::fs::metadata(&path).unwrap().permissions();
+    std::os::unix::fs::PermissionsExt::set_mode(&mut perms, 0o000);
+    std::fs::set_permissions(&path, perms.clone()).unwrap();
+    let readable_anyway = std::fs::read(&path).is_ok(); // running as root
+    let out = vault(&r, &["add", "locked.txt"]);
+    std::os::unix::fs::PermissionsExt::set_mode(&mut perms, 0o644);
+    std::fs::set_permissions(&path, perms).unwrap();
+    if !readable_anyway {
+        assert!(out.stderr.contains("locked.txt"), "{}", out.stderr);
+        assert_eq!(out.code, 1);
+    }
+}
