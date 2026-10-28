@@ -11,6 +11,7 @@ use crate::cli_store;
 use crate::diffview::{self, Snapshot};
 use crate::error::Error;
 use crate::fileops;
+use crate::help;
 use crate::history::{self, LogOptions};
 use crate::inspect::{self, CatMode};
 use crate::repo::Repo;
@@ -149,7 +150,19 @@ pub fn run(argv: &[String], cwd: &Path, out: &mut dyn Write, err: &mut dyn Write
     match dispatch(argv, cwd, out) {
         Ok(()) => 0,
         Err(Fail::Usage(m)) => {
-            let _ = writeln!(err, "vault: {m}\n\n{USAGE}");
+            let _ = writeln!(err, "vault: {m}");
+            let cmd = argv.first().map(String::as_str).unwrap_or("");
+            match help::usage_for(cmd) {
+                Some(block) => {
+                    let _ = writeln!(err, "\nusage:\n{block}");
+                }
+                None => {
+                    if let Some(s) = help::suggest(cmd) {
+                        let _ = writeln!(err, "\nDid you mean `vault {s}`?");
+                    }
+                    let _ = writeln!(err, "\nRun `vault help` for the list of commands.");
+                }
+            }
             2
         }
         Err(Fail::Error(Error::Io(e))) if e.kind() == std::io::ErrorKind::BrokenPipe => 0,
@@ -166,11 +179,23 @@ fn dispatch(argv: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
         return Err(usage("missing command"));
     };
     let rest = &argv[1..];
+    let before_dashes = rest.iter().take_while(|a| a.as_str() != "--");
+    if cmd != "help" && before_dashes.clone().any(|a| a == "--help") {
+        if let Some(block) = help::usage_for(cmd) {
+            return Ok(writeln!(out, "usage:\n{block}")?);
+        }
+    }
     let mut note = argv.join(" ");
     note.truncate(note.floor_char_boundary(100));
     crate::reflog::set_note(&note);
     match cmd.as_str() {
-        "help" | "--help" | "-h" => Ok(writeln!(out, "{USAGE}")?),
+        "help" | "--help" | "-h" => match rest.first() {
+            None => Ok(writeln!(out, "{USAGE}")?),
+            Some(c) => match help::usage_for(c) {
+                Some(block) => Ok(writeln!(out, "usage:\n{block}")?),
+                None => Err(usage(&format!("no help for unknown command {c:?}"))),
+            },
+        },
         "version" | "--version" | "-V" => Ok(writeln!(out, "vault {}", env!("CARGO_PKG_VERSION"))?),
         "init" => cmd_init(rest, cwd, out),
         "add" => cmd_add(rest, cwd),
