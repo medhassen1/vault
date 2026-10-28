@@ -174,13 +174,63 @@ pub fn run(argv: &[String], cwd: &Path, out: &mut dyn Write, err: &mut dyn Write
     }
 }
 
+/// Commands that change the repository on disk and take its lock, so two
+/// processes cannot interleave their reads and writes of the index and refs.
+/// Network commands are not listed: `fetch` and `push` write only whole files
+/// atomically, and `pull` takes the lock itself for the integration step.
+const LOCKING_COMMANDS: &[&str] = &[
+    "add",
+    "commit",
+    "rm",
+    "mv",
+    "restore",
+    "clean",
+    "checkout",
+    "reset",
+    "merge",
+    "rebase",
+    "cherry-pick",
+    "revert",
+    "stash",
+    "branch",
+    "tag",
+    "config",
+    "reflog",
+    "remote",
+    "gc",
+    "repack",
+    "prune",
+];
+
 fn dispatch(argv: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
+    let _lock = match argv.first() {
+        Some(cmd) if LOCKING_COMMANDS.contains(&cmd.as_str()) && !wants_help(&argv[1..]) => {
+            match Repo::discover(cwd) {
+                Ok(repo) => Some(crate::lockfile::LockFile::acquire(
+                    &repo.dir,
+                    crate::lockfile::REPO_LOCK,
+                    std::time::Duration::from_secs(5),
+                )?),
+                Err(_) => None,
+            }
+        }
+        _ => None,
+    };
+    dispatch_locked(argv, cwd, out)
+}
+
+fn wants_help(rest: &[String]) -> bool {
+    rest.iter()
+        .take_while(|a| a.as_str() != "--")
+        .any(|a| a == "--help")
+}
+
+fn dispatch_locked(argv: &[String], cwd: &Path, out: &mut dyn Write) -> Outcome {
     let Some(cmd) = argv.first() else {
         return Err(usage("missing command"));
     };
     let rest = &argv[1..];
-    let before_dashes = rest.iter().take_while(|a| a.as_str() != "--");
-    if cmd != "help" && before_dashes.clone().any(|a| a == "--help") {
+    if cmd != "help" && wants_help(rest) {
         if let Some(block) = help::usage_for(cmd) {
             return Ok(writeln!(out, "usage:\n{block}")?);
         }
