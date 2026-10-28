@@ -35,6 +35,7 @@ pub mod frame;
 pub mod fsck;
 pub mod gc;
 pub mod graph;
+pub mod help;
 pub mod hex;
 pub mod history;
 pub mod id;
