@@ -7,7 +7,12 @@ env:
   CARGO_TERM_COLOR: always
 jobs:
   check:
-    runs-on: ubuntu-latest
+    name: check (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -23,3 +28,25 @@ jobs:
       - run: ./scripts/demo_storage.sh target/release/vault
       - run: ./scripts/demo_remote.sh target/release/vault
       - run: ./scripts/bench_pack.sh 60 10
+      - run: ./scripts/bench.sh target/release/vault 50
+  msrv:
+    name: minimum Rust version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.91.0
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --all-targets --locked
+  docs:
+    name: documentation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo doc --no-deps
+        env:
+          RUSTDOCFLAGS: -D warnings
+      - name: Shell scripts and completions parse
+        run: |
+          for f in scripts/*.sh completions/vault.bash; do bash -n "$f"; done
