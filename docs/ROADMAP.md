@@ -62,4 +62,28 @@
 - [ ] Encryption of the transport (use a tunnel)
 
 ## Day 5 - Release
-- [ ] Benchmarks, documentation polish, CI matrix, 0.1.0 release notes
+- [x] Benchmarks with real numbers: everyday operations at three sizes, loose versus packed,
+      large files ([BENCHMARKS.md](BENCHMARKS.md), `scripts/bench.sh`)
+- [x] Robustness sweep: empty repositories, damaged objects/HEAD/refs/index/config, symlinks and
+      odd file names (skipped with a warning), unreadable files, read-only directories,
+      big files, thousands of files, deep trees, concurrent processes (`tests/robustness.rs`,
+      `tests/concurrency.rs`)
+- [x] Error-message polish: files named in I/O errors, corruption labelled once, damaged refs
+      named, usage errors show only the command's usage, "did you mean", `help <command>`
+- [x] `tests/help.rs` keeps the usage text, `docs/COMMANDS.md` and the bash completion in step
+- [x] Memory: the compressor's match table is bounded by its window (60 MiB add: 441 to 195 MB);
+      huge files are sent whole instead of searched for deltas
+- [x] Repository lock for mutating commands and pushes
+- [x] CI on Linux and macOS, minimum Rust version, docs build with warnings denied, release
+      workflow that builds archives for tagged versions
+- [x] README, architecture and contributor documentation; 0.1.0 release notes
+- [x] Every commit of days 4 and 5 builds on its own (checked with a script)
+
+## After 0.1.0
+- [ ] Rename/rename and rename/delete conflicts (both sides moved a file differently; currently
+      both new names simply appear)
+- [ ] Combined diff for conflicted files
+- [ ] Shallow clones, encrypted transport, fetching a single branch
+- [ ] A stat cache so `status` need not hash every tracked file
+- [ ] Streaming objects instead of holding them whole in memory
+- [ ] Windows support (symlink and permission handling, `pread`)
