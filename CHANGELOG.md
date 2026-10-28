@@ -6,6 +6,7 @@
 - Remotes: a TCP protocol (checksummed frames, token authentication, thin packs of only the
   missing objects with deltas), `serve`, `clone`, `fetch`, `push`, `pull`, `ls-remote` and
   `remote add/remove/rename/set-url/get-url/show`.
+- Local directories as remotes (`vault clone ../repo`, `remote add backup /srv/repo`).
 - Remote-tracking branches (`origin/main`), upstream tracking (`branch -u`, ahead/behind in `status`
   and `branch -vv`, `branch -r`), `push --force-with-lease`, `--delete`, `--tags`, `--dry-run`.
 - Server safety: path restriction, read-only mode, connection limit, timeouts, graceful shutdown,

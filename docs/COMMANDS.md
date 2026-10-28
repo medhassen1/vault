@@ -118,9 +118,11 @@ written.
 
 ## Working with remotes
 
-A remote is a named URL, `vault://host[:port]/path`, where `path` is a
-repository under the directory a server was started with (default port
-4177). Remote branches are kept locally as `refs/remotes/<remote>/<branch>`
+A remote is a named location: either `vault://host[:port]/path`, where
+`path` is a repository under the directory a server was started with (default
+port 4177), or a directory on this machine (`../other`, `/srv/repo`,
+`file:///srv/repo`; relative paths are stored as absolute ones). Local
+remotes use the same pack building and verification as network ones. Remote branches are kept locally as `refs/remotes/<remote>/<branch>`
 and can be named like `origin/main`; they are never modified by your own
 commits. The protocol and its safety checks are described in
 [PROTOCOL.md](PROTOCOL.md).

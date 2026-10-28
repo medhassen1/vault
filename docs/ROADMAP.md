@@ -55,7 +55,7 @@
       `--force-with-lease`, deletes, `--tags`, `--dry-run`), `pull` (`--ff-only`, `--rebase`), `ls-remote`
 - [x] Remote-tracking refs (`origin/main`) protected from `gc`, listed by `branch -r`
 - [x] Upstream tracking: `branch -u`, ahead/behind in `status` and `branch -vv`
-- [x] `remote add/remove/rename/set-url/get-url/show`
+- [x] `remote add/remove/rename/set-url/get-url/show`; local directories work as remotes
 - [x] Tests: end-to-end against a real server process, hostile and truncated peers, forged packs,
       eight racing pushes (exactly one wins)
 - [ ] Shallow clones (`--depth`) - not implemented
