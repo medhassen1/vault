@@ -80,6 +80,7 @@ pub(crate) mod testnet;
 pub(crate) mod testutil;
 pub mod thinpack;
 pub mod timefmt;
+pub mod transport;
 pub mod tree;
 pub mod treemerge;
 pub mod upstream;
