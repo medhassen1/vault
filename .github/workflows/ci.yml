@@ -21,4 +21,5 @@ jobs:
       - run: ./scripts/demo.sh target/release/vault
       - run: ./scripts/demo_merge.sh target/release/vault
       - run: ./scripts/demo_storage.sh target/release/vault
+      - run: ./scripts/demo_remote.sh target/release/vault
       - run: ./scripts/bench_pack.sh 60 10
