@@ -100,7 +100,13 @@ Safety rules the implementation follows, each covered by a test:
   would survive anyway if younger than the prune age, which is the default).
 * **Whole objects in memory.** Objects are read and written as whole byte
   vectors, so a multi-gigabyte file needs that much memory (twice, while
-  deltifying). Bases over 64 MiB are not deltified.
-* **No thin packs.** Packs never contain deltas against objects outside
-  themselves, so a future network protocol will send complete packs.
+  deltifying). Measured on this machine, `add` of a 60 MiB incompressible
+  file peaks at about 195 MB (the body, the compressed copy and the written
+  buffer; the compressor's match table is bounded by its 64 KiB window), and
+  a `clone` of a repository holding such a file peaks at roughly 7 times the
+  file's size because the pack is held in memory while it is verified. Bases
+  over 64 MiB are not deltified.
+* **On-disk packs are not thin.** A pack never contains deltas against objects
+  outside itself. (The pack stream used on the network *is* thin; see
+  [PROTOCOL.md](PROTOCOL.md).)
 * **Unix only.** Pack reads use positional reads (`pread`).
