@@ -141,7 +141,7 @@ commits. The protocol and its safety checks are described in
 | `vault branch -u <remote>/<branch> [name]` / `--unset-upstream` | set or clear what a branch tracks |
 | `vault branch -r` / `-v` / `-vv` | list tracking branches; list branches with their tip, subject and `[origin/main: ahead 2]` |
 | `vault status` | also says whether the branch is ahead of, behind or diverged from its upstream |
-| `vault serve [--root DIR] [--addr A] [--read-only] [--token T] [--port-file F] [--exit-after N] [--max-connections N] [--quiet]` | serve repositories under `DIR` (default: the current directory). `--addr` takes `host:port` (port `0` picks a free one; the chosen address is printed and written to `--port-file`). The token may also come from `VAULT_SERVE_TOKEN`; clients use `remote.<name>.token` or `VAULT_TOKEN`. `--exit-after N` stops gracefully after `N` connections |
+| `vault serve [--root DIR] [--addr A] [--read-only] [--token T] [--port-file F] [--exit-after N] [--max-connections N] [--quiet]` | serve repositories under `DIR` (default: the current directory). `--addr` takes `host:port` (port `0` picks a free one; the chosen address is printed and written to `--port-file`). The token may also come from `VAULT_SERVE_TOKEN`; clients use `remote.<name>.token` or `VAULT_TOKEN`. `--exit-after N` stops gracefully after `N` connections; otherwise the server runs until it is killed (Ctrl-C ends it at once) |
 
 A refspec is `name` (same name locally and remotely), `src:dst`, or `:dst`
 to delete. Pushes are refused when they are not fast-forwards, when the
