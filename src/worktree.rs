@@ -285,8 +285,12 @@ mod walk_report_tests {
         let (files, skipped) = walk_report(&r, &ignore, "").unwrap();
         assert_eq!(files, vec!["ok.txt".to_string()]);
         assert_eq!(skipped.len(), 2);
-        assert!(skipped.iter().any(|s| s.path == "link" && s.reason.contains("symbolic")));
-        assert!(skipped.iter().any(|s| s.path.contains("bad\\nname") && s.reason.contains("newline")));
+        assert!(skipped
+            .iter()
+            .any(|s| s.path == "link" && s.reason.contains("symbolic")));
+        assert!(skipped
+            .iter()
+            .any(|s| s.path.contains("bad\\nname") && s.reason.contains("newline")));
         assert_eq!(walk(&r, &ignore, "").unwrap(), files);
     }
 

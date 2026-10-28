@@ -12,8 +12,7 @@ fn entries() -> Vec<(String, Vec<&'static str>)> {
         if indent == 2 && !trimmed.starts_with('(') && !trimmed.is_empty() {
             // `help, version` lists several commands; otherwise the command is
             // the first word and the rest is its synopsis.
-            let mut words = trimmed.split_whitespace();
-            while let Some(w) = words.next() {
+            for w in trimmed.split_whitespace() {
                 out.push((w.trim_end_matches(',').to_string(), vec![line]));
                 if !w.ends_with(',') {
                     break;
