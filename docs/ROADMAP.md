@@ -43,7 +43,7 @@
 - [ ] On-disk thin packs and cross-pack delta bases (a pack's deltas stay inside the pack; the
       *network* pack format is thin, see day 4)
 - [x] `gc --auto` with `gc.auto` / `gc.autopacklimit` thresholds
-- [ ] Multi-process locking (maintenance assumes a single writer)
+- [x] Multi-process locking: mutating commands and pushes take `.vault/vault.lock` (day 5)
 
 ## Day 4 - Remotes
 - [x] A documented TCP protocol: checksummed frames, versioned handshake, token authentication,

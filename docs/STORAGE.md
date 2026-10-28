@@ -94,10 +94,15 @@ Safety rules the implementation follows, each covered by a test:
 
 ## Limits
 
-* **Single writer.** Maintenance and normal commands must not run at the same
-  time. There is no lock file; a commit that lands between `gc`'s walk and its
-  deletions could have its brand-new objects treated as unreachable (they
-  would survive anyway if younger than the prune age, which is the default).
+* **Writers take turns.** Every command that changes a repository (and a
+  server applying a push) holds `.vault/vault.lock` while it runs, so `gc`
+  cannot overlap a commit and two commits cannot lose each other's work.
+  Waiting commands retry for five seconds and then fail with a clear message;
+  a lock older than two minutes is assumed to belong to a crashed process and
+  is taken over. Read-only commands (`log`, `status`, `diff`, `fsck`, ...) do
+  not lock and may see a repository mid-operation, but every file they read
+  is replaced atomically. `fetch` and `push` write only whole files
+  atomically and do not hold the lock while talking to the network.
 * **Whole objects in memory.** Objects are read and written as whole byte
   vectors, so a multi-gigabyte file needs that much memory (twice, while
   deltifying). Measured on this machine, `add` of a 60 MiB incompressible

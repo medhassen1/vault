@@ -60,6 +60,8 @@ written from scratch in Rust with no dependencies.
   unknown commands get a "did you mean" suggestion.
 - Symlinks and file names Vault cannot represent are skipped with a warning when adding
   directories (and never break `status`); naming one explicitly is an error.
+- Commands that change a repository take `.vault/vault.lock`, so concurrent processes cannot
+  lose each other's adds or commits (tests start many at once).
 - I/O errors name the file; damaged HEAD, refs, index, config and objects are reported by name
   without panicking.
 - Bash completion for every command; `tests/help.rs` fails when a command is missing from the usage
@@ -79,8 +81,8 @@ written from scratch in Rust with no dependencies.
 
 ### Known limitations
 - Unix only. Symbolic links are not tracked.
-- Several processes writing one repository at once are not coordinated, except that pushes are
-  serialised by the receiving side.
+- Read-only commands do not take the lock and can observe a repository while another process is
+  in the middle of an operation.
 - The network protocol is unencrypted and has no shallow clones.
 - Whole objects are held in memory (see [docs/STORAGE.md](docs/STORAGE.md)).
 - Rename/rename and rename/delete conflicts are not detected; both new names simply appear.
