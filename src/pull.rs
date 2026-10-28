@@ -89,6 +89,12 @@ pub fn pull(
         return Err(Error::not_found(format!("branch {rb} on remote {remote}")));
     };
     let spec = format!("{remote}/{rb}");
+    // Fetching may be slow and needs no lock; integrating changes the working tree.
+    let _lock = crate::lockfile::LockFile::acquire(
+        &repo.dir,
+        crate::lockfile::REPO_LOCK,
+        std::time::Duration::from_secs(5),
+    )?;
 
     let Some(head) = repo.head_commit()? else {
         crate::apply::ensure_clean_tracked(repo)?;
