@@ -9,14 +9,14 @@
 use std::io::Write;
 use std::time::Duration;
 
-use crate::client::{Client, RemoteRefs};
+use crate::client::RemoteRefs;
 use crate::error::{Error, Result};
 use crate::history;
 use crate::id::Id;
 use crate::proto::Update;
 use crate::refs::{check_ref_name, Head};
-use crate::remote::Url;
 use crate::repo::Repo;
+use crate::transport::{self, Transport};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -166,22 +166,29 @@ pub fn push(
     out: &mut dyn Write,
 ) -> Result<PushReport> {
     let r = repo.remote_get(remote)?;
-    let url = Url::parse(&r.url)?;
-    let mut client = Client::connect(&url, &repo.remote_token(remote), CONNECT_TIMEOUT)?;
-    let report = push_with(repo, remote, &mut client, specs, opts, &r.url, out);
+    let mut client = transport::connect(
+        &r.url,
+        &repo.remote_token(remote),
+        &repo.root,
+        CONNECT_TIMEOUT,
+    )?;
+    let report = push_with(repo, remote, client.as_mut(), specs, opts, &r.url, out);
     client.close();
     report
 }
 
-pub fn push_with<S: std::io::Read + Write>(
+pub fn push_with(
     repo: &Repo,
     remote: &str,
-    client: &mut Client<S>,
+    client: &mut dyn Transport,
     specs: &[RefSpec],
     opts: &PushOptions,
     url: &str,
     out: &mut dyn Write,
 ) -> Result<PushReport> {
+    if !client.writable() {
+        return Err(Error::invalid("remote is read-only"));
+    }
     let remote_refs = client.list_refs()?;
     let mut specs: Vec<RefSpec> = specs.to_vec();
     if specs.is_empty() && !opts.tags {
