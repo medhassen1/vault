@@ -148,6 +148,21 @@ impl Target {
     }
 }
 
+/// The form of `url` to store in configuration: network URLs unchanged,
+/// local paths made absolute relative to `cwd`.
+pub fn normalize(url: &str, cwd: &Path) -> Result<String> {
+    match Target::parse(url)? {
+        Target::Net(_) => Ok(url.to_string()),
+        Target::Local(p) => {
+            let full = if p.is_absolute() { p } else { cwd.join(p) };
+            let full = full
+                .canonicalize()
+                .map_err(|_| Error::not_found(format!("directory {}", full.display())))?;
+            Ok(full.to_string_lossy().into_owned())
+        }
+    }
+}
+
 /// Open a connection to `url`. Relative local paths are taken relative to
 /// `base` (the directory of the repository using the remote).
 pub fn connect(
