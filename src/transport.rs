@@ -179,3 +179,76 @@ pub fn connect(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::temp_dir;
+    use crate::testutil::{commit_file, repo};
+
+    #[test]
+    fn targets_parse() {
+        assert!(matches!(
+            Target::parse("vault://h:1/x").unwrap(),
+            Target::Net(_)
+        ));
+        assert_eq!(
+            Target::parse("/srv/repo").unwrap(),
+            Target::Local("/srv/repo".into())
+        );
+        assert_eq!(
+            Target::parse("../repo").unwrap(),
+            Target::Local("../repo".into())
+        );
+        assert_eq!(
+            Target::parse("file:///srv/repo").unwrap(),
+            Target::Local("/srv/repo".into())
+        );
+        for bad in ["", "file://relative", "http://x/y", "ssh://h/x"] {
+            assert!(Target::parse(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn normalisation_makes_local_paths_absolute_and_leaves_network_urls_alone() {
+        let base = temp_dir("transport-norm");
+        std::fs::create_dir_all(base.join("a/b")).unwrap();
+        assert_eq!(normalize("vault://h:1/x", &base).unwrap(), "vault://h:1/x");
+        let got = normalize("a/../a/b", &base).unwrap();
+        assert_eq!(got, base.join("a/b").to_string_lossy());
+        assert!(normalize("missing", &base).is_err());
+    }
+
+    #[test]
+    fn a_local_transport_lists_fetches_and_pushes() {
+        let remote = repo("transport-remote");
+        remote.set_head_branch("parking").unwrap();
+        let c1 = commit_file(&remote, "a.txt", "1\n", "one");
+        remote.write_ref("refs/heads/main", &c1).unwrap();
+        let mut t = LocalTransport::open(&remote.root).unwrap();
+        assert!(t.writable());
+        let refs = t.list_refs().unwrap();
+        assert_eq!(refs.head.as_deref(), Some("parking"));
+        assert_eq!(refs.get("refs/heads/main"), Some(c1));
+
+        let local = repo("transport-local");
+        let got = t.fetch(&local.store, &[c1], &[]).unwrap();
+        thinpack::store_all(&local.store, &got).unwrap();
+        assert!(local.store.contains(&c1));
+
+        let c2 = commit_file(&local, "a.txt", "2\n", "two");
+        local.write_ref("refs/heads/work", &c2).unwrap();
+        let up = Update {
+            name: "refs/heads/work".into(),
+            old: None,
+            new: Some(c2),
+            force: false,
+            check_old: true,
+        };
+        let res = t.push(&local.store, &[up], &[c1]).unwrap();
+        assert_eq!(res[0].error, None);
+        assert_eq!(remote.read_ref("refs/heads/work").unwrap(), Some(c2));
+        assert!(remote.store.contains(&c2));
+        assert!(LocalTransport::open(&temp_dir("transport-nothing")).is_err());
+    }
+}
