@@ -1,10 +1,40 @@
-//! Vault: a Git-like version control system.
+//! Vault: a Git-like version control system in dependency-free Rust.
 //!
 //! Modules are layered bottom-up: `hex`, `sha256` and `compress` know nothing
 //! about repositories; `object`, `store`, `tree` and `commit` define and
 //! persist the data model; `index`, `refs` and `repo` build the working
-//! state; `ops` implements the user-facing operations and `cli` parses
-//! command lines.
+//! state; the operation modules (`stage`, `merge`, `rebase`, ...) implement
+//! the commands; `wire`, `frame`, `proto`, `thinpack`, `serve` and `client`
+//! move objects between repositories; `cli` parses command lines. See
+//! `docs/ARCHITECTURE.md` for the full layering.
+//!
+//! # Using the library
+//!
+//! ```
+//! use vault::repo::Repo;
+//! use vault::stage::{self, CommitOptions};
+//!
+//! let dir = std::env::temp_dir().join(format!("vault-doc-{}", std::process::id()));
+//! let _ = std::fs::remove_dir_all(&dir);
+//! let repo = Repo::init(&dir)?;
+//! repo.config_set("user.name", "Doc Example")?;
+//! repo.config_set("user.email", "doc@example.com")?;
+//!
+//! std::fs::write(repo.root.join("hello.txt"), "hello\n")?;
+//! stage::add(&repo, &repo.root, &["hello.txt".to_string()])?;
+//! let opts = CommitOptions {
+//!     message: "first commit".into(),
+//!     all: false,
+//!     allow_empty: false,
+//!     time: None,
+//!     amend: false,
+//! };
+//! let id = stage::commit(&repo, &opts, &mut std::io::sink())?;
+//! assert_eq!(repo.head_commit()?, Some(id));
+//! assert_eq!(repo.read_commit(&id)?.message.trim(), "first commit");
+//! # std::fs::remove_dir_all(&dir)?;
+//! # Ok::<(), vault::Error>(())
+//! ```
 
 #![forbid(unsafe_code)]
 
