@@ -243,3 +243,54 @@ fn rename_show_set_url_and_fetch_all() {
         .contains("cannot connect"));
     assert!(vault(&w, &["fetch", "--all", "upstream"]).code == 2);
 }
+
+#[test]
+fn local_directories_work_as_remotes() {
+    let root = temp_dir("rem-local");
+    let origin = root.join("origin");
+    std::fs::create_dir_all(&origin).unwrap();
+    vault(&origin, &["init"]).ok();
+    vault(
+        &origin,
+        &["config", "receive.denyCurrentBranch", "updateInstead"],
+    )
+    .ok();
+    origin_commit(&origin);
+
+    // A relative path is stored as an absolute one.
+    vault(&root, &["clone", "origin", "copy"]).ok();
+    let copy = root.join("copy");
+    assert_eq!(read(&copy, "readme.txt"), "hello\n");
+    let url = vault(&copy, &["remote", "get-url", "origin"]).ok();
+    assert_eq!(url.trim(), origin.to_str().unwrap());
+
+    commit_file(&copy, "more.txt", "more\n", "more");
+    assert!(vault(&copy, &["push"]).ok().contains("main -> main"));
+    assert_eq!(read(&origin, "more.txt"), "more\n");
+
+    commit_file(&origin, "origin-only.txt", "o\n", "origin work");
+    vault(&copy, &["pull"]).ok();
+    assert_eq!(read(&copy, "origin-only.txt"), "o\n");
+    let listing = vault(&copy, &["ls-remote", "origin"]).ok();
+    assert!(listing.contains("refs/heads/main"), "{listing}");
+    assert!(vault(&root, &["ls-remote", origin.to_str().unwrap()])
+        .ok()
+        .contains("\tHEAD"));
+    assert!(vault(&copy, &["remote", "add", "bad", "does/not/exist"])
+        .fail()
+        .contains("not found"));
+    assert!(vault(&copy, &["fetch", "origin"]).ok().is_empty());
+    vault(
+        &copy,
+        &[
+            "remote",
+            "add",
+            "file",
+            &format!("file://{}", origin.display()),
+        ],
+    )
+    .ok();
+    assert!(vault(&copy, &["remote", "show", "file"])
+        .ok()
+        .contains("HEAD branch: main"));
+}
