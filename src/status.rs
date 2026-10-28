@@ -213,7 +213,7 @@ pub fn print(repo: &Repo, out: &mut dyn Write) -> Result<()> {
     print_opts(repo, false, out)
 }
 
-/// As [`print`]; with `renames`, staged moves are listed as `renamed: old -> new`.
+/// As [`print()`]; with `renames`, staged moves are listed as `renamed: old -> new`.
 pub fn print_opts(repo: &Repo, renames: bool, out: &mut dyn Write) -> Result<()> {
     let mut st = compute(repo)?;
     let moves = if renames {
